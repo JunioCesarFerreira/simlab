@@ -131,7 +131,12 @@ const props = defineProps<{
   snapshot?: FirmwareSnapshotDto | null;
   /** Whether the experiment has already started, which is when firmware is copied. */
   started?: boolean;
+  /** An earlier run's number; left out, the current run's snapshot. */
+  run?: number;
 }>();
+
+// Passed on only when set, so the current run's requests stay as they were.
+const runArg = computed((): [] | [number] => (props.run === undefined ? [] : [props.run]));
 
 const info = computed(() => {
   if (props.snapshot) return statusInfo(props.snapshot);
@@ -163,7 +168,7 @@ async function downloadZip() {
   downloading.value = true;
   downloadError.value = "";
   try {
-    await downloadFirmwareZip(props.experimentId);
+    await downloadFirmwareZip(props.experimentId, ...runArg.value);
   } catch (e) {
     downloadError.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -194,7 +199,7 @@ function openViewer(file: FirmwareFileDto) {
 }
 
 function loadFileContent(fileId: string): Promise<string> {
-  return getFirmwareFileContent(props.experimentId, fileId);
+  return getFirmwareFileContent(props.experimentId, fileId, ...runArg.value);
 }
 
 function formatDate(value: string | null | undefined): string {

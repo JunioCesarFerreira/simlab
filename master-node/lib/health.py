@@ -65,6 +65,7 @@ from typing import Any, Callable, Optional
 from bson import ObjectId
 
 from lib.credentials import CredentialError, SecretOpener
+from lib.detached import attempt_tag
 from lib.discovery import discover_host, unavailable_report
 from lib.dns_watch import ResolverStatus, ResolverWatch, RestartDecision
 from lib.transport import (
@@ -177,6 +178,7 @@ class HealthMonitor:
         on_capacity: Optional[Callable[[], None]] = None,
         reconcile: Optional[Callable[[], Any]] = None,
         inspect_run: Optional[Callable[[dict, dict, Any], Any]] = None,
+        collect_late: Optional[Callable[[dict, dict, dict, Any], bool]] = None,
         connect_timeout: float = HEALTH_CONNECT_TIMEOUT,
         max_parallel_hosts: int = DEFAULT_PARALLEL_HOSTS,
         backoff_cap_sec: float = DEFAULT_BACKOFF_CAP_SEC,
@@ -219,6 +221,9 @@ class HealthMonitor:
         # reconciliation uses; this cycle needs it to decide whether a held
         # worker may come back.
         self._inspect_run = inspect_run
+        # Keeps the late result of a held attempt on its failed simulation;
+        # see `_late_result_kept`. Without it such a worker waits for a person.
+        self._collect_late = collect_late
         self._stop = threading.Event()
 
     # ── the loop ───────────────────────────────────────────────────────────
@@ -475,8 +480,12 @@ class HealthMonitor:
         result, and letting the worker take the next simulation is what
         deletes it.
 
-        The one exception is bytes nobody can collect: a testlog whose
-        simulation has been deleted. See :meth:`_simulation_deleted`.
+        Two exceptions, both about whose the bytes are. A testlog whose
+        simulation has been deleted belongs to nothing
+        (:meth:`_simulation_deleted`). And a testlog the held attempt's run
+        left after its simulation was failed is that attempt's *late result*:
+        it is collected, kept on the failed simulation and not published, and
+        then it is no reason to hold the worker (:meth:`_late_result_kept`).
         """
         if self._inspect_run is None:
             return []
@@ -517,21 +526,28 @@ class HealthMonitor:
                     name, record.get("kind", "?"), pid)
                 continue
             if state.testlog_bytes > 0:
-                if not self._simulation_deleted(record, name):
+                if self._simulation_deleted(record, name):
+                    log.warning(
+                        "Worker %s is held for %s with %d bytes of testlog, "
+                        "but simulation %s no longer exists; nothing can "
+                        "collect them, so they are no reason to keep it",
+                        name, record.get("kind", "?"), state.testlog_bytes,
+                        record.get("simulation_id"))
+                elif self._is_late_result(record, state):
+                    if not self._late_result_kept(host, resource, record, state, name):
+                        continue
+                else:
                     log.warning(
                         "Worker %s is held for %s and still has %d bytes of "
                         "testlog; leaving it so the result is not destroyed",
                         name, record.get("kind", "?"), state.testlog_bytes)
                     continue
-                log.warning(
-                    "Worker %s is held for %s with %d bytes of testlog, but "
-                    "simulation %s no longer exists; nothing can collect "
-                    "them, so they are no reason to keep it",
-                    name, record.get("kind", "?"), state.testlog_bytes,
-                    record.get("simulation_id"))
             if self._unresolved_result(record, name):
                 continue
-            if self._mongo.resource_repo.clear_held_for(resource["_id"]):
+            # Only the hold that was read: one written meanwhile is about
+            # something this pass has not asked the container about.
+            if self._mongo.resource_repo.clear_held_for(
+                    resource["_id"], expect_attempt_id=record.get("attempt_id")):
                 log.warning(
                     "Worker %s was held for %s; the container answered with "
                     "nothing running and nothing left behind, so it is back "
@@ -540,6 +556,57 @@ class HealthMonitor:
         if freed and self._on_capacity is not None:
             self._on_capacity()
         return freed
+
+    def _is_late_result(self, record: dict, state: Any) -> bool:
+        """Whether the bytes on a held worker are its held attempt's late result.
+
+        A ``termination_unknown`` hold is made when a run had to be stopped
+        and the stop was not confirmed — most often its timeout, reached
+        while the host was silent — and the simulation was failed with it.
+        Detached, the run may finish anyway. Its testlog is then this
+        attempt's result *only* if the run directory still names this
+        attempt: positively, because a directory that names nobody (written
+        before the tag existed) cannot say whose testlog it holds, and one
+        that names another attempt holds someone else's.
+
+        ``collection_pending`` is not covered: its result was never decided
+        against, and what it is worth is left to a person
+        (``util/recover_result.py``).
+        """
+        if self._collect_late is None:
+            return False
+        if record.get("kind") != "termination_unknown":
+            return False
+        expected = attempt_tag(record.get("attempt_id"))
+        return bool(expected) and state.attempt == expected and state.collectable
+
+    def _late_result_kept(
+        self, host: dict, resource: dict, record: dict, state: Any, name: str
+    ) -> bool:
+        """Collect and keep a held attempt's late result; whether it was kept.
+
+        ``False`` leaves the worker held, as the bytes would have before: the
+        container stopped answering, the collection failed, or the simulation
+        no longer takes it (re-queued, published, or already carrying
+        artifacts). The next cycle asks again.
+        """
+        try:
+            kept = bool(self._collect_late(host, resource, record, state))
+        except Exception:
+            log.exception(
+                "Could not collect the late result held on %s; leaving it", name)
+            return False
+        if not kept:
+            log.warning(
+                "Worker %s holds the late result of attempt %s (simulation "
+                "%s), which was not kept; leaving it held", name,
+                record.get("attempt_id"), record.get("simulation_id"))
+            return False
+        log.warning(
+            "Worker %s held the late result of attempt %s; it is kept on "
+            "simulation %s, not published", name, record.get("attempt_id"),
+            record.get("simulation_id"))
+        return True
 
     def _simulation_deleted(self, record: dict, name: str) -> bool:
         """Whether the simulation a hold was made for no longer exists.

@@ -33,9 +33,11 @@ since come back ([Retries](#retries-and-missing-samples)). It is bounded by `TEL
 runs whose data Prometheus no longer retains are not churned, and its cadence
 is `TELEMETRY_SWEEP_INTERVAL_SECONDS` (default 600 s; `0` = startup only).
 Collection is idempotent: an atomic claim on the `runtime_metrics` field
-guarantees a single collector per experiment. A manual collection overwrites
-the block instead of claiming it. A claim left `collecting` by a crash is
-released by the sweep after `TELEMETRY_STALE_CLAIM_SECONDS`.
+guarantees a single collector per run, and the claim is made for the run's
+window (see [One block per run](#one-block-per-run)). A manual collection
+overwrites the current run's block instead of claiming it. A claim left
+`collecting` by a crash is released by the sweep after
+`TELEMETRY_STALE_CLAIM_SECONDS`.
 
 When Prometheus is unreachable the state is **persisted** as `unavailable`
 (rather than silently dropped) so the experiment page can surface it and offer
@@ -83,12 +85,33 @@ load (and an idle stretch of the pool counts as well), so read the summary as
 the load of the stack during the run, not as the cost of that experiment alone.
 
 Only `Done` and `Error` are collected automatically. A `Cancelled` experiment
-gets no block unless one is requested through the collect endpoint. An
-experiment put back to `Waiting` and run again keeps the block of its first
-run: the watcher and the sweep only act on a missing or retryable block, so a
-second collection has to be requested by hand.
+gets no block unless one is requested through the collect endpoint.
 New metric summaries can be added alongside `cpu` / `memory` without breaking
 existing documents.
+
+### One block per run
+
+An experiment put back to `Waiting` and run again continues from its last
+generation, so one document spans several runs. The block belongs to one run,
+the window it was measured over:
+
+- **Run again archives it.** The API's move to `Waiting` appends the run that
+  finished to `runs` — its `start_time`, `end_time`, status, message,
+  `firmware_snapshot` and `runtime_metrics` — and clears those fields in the
+  same write. The watcher and the sweep act on a missing block, so the next
+  run is collected over its own window when it finishes. Each archived entry
+  carries its `number` (1, 2, …; the current run is `len(runs) + 1`) and
+  `archived_at`.
+- **A collection follows its claim.** The claim is made for a window: it
+  succeeds on the current run only while `start_time` and `end_time` are that
+  window, and on the archived run with that window otherwise. Each claim gets
+  an id (`claim_id`), and every write of the collection goes where that id is.
+  A collection still waiting out `TELEMETRY_COLLECTION_DELAY_SECONDS`, or
+  still querying, when the experiment is run again therefore completes into
+  the archived run, never into the run that started since.
+- **An archived block is closed.** The sweep and the collect endpoint act on
+  the current run only. A collection that crashed after its run was archived
+  stays `collecting` there.
 
 ## Artifact schema (v1)
 
@@ -110,11 +133,13 @@ The default queries cover the SimLab containers selected by
 ## API
 
 - `GET /experiments/{id}` — embeds the `runtime_metrics` summary + artifact
-  reference (never the series).
+  reference (never the series), and the same for each archived run in `runs`.
 - `GET /experiments/{id}/runtime-metrics?max_points=N` — loads the artifact
   from GridFS, reconstructs each series and downsamples it (bucket average)
   to at most `N` points (default 1000). Returns
   `{status, started_at, finished_at, summary, series[], downsampled, total_samples}`.
+  `&run=K` reads an archived run's artifact instead (`404` for a run that does
+  not exist).
 - `POST /experiments/{id}/runtime-metrics/collect` — manually (re)collect from
   Prometheus, overwriting any existing block. Body `{start?, end?}` (ISO; with
   an offset, or naive in the server's local time, which is UTC in the
@@ -135,6 +160,10 @@ container). When no data was recorded (`unavailable`/`no_data`/`failed`, or no
 block at all) it shows an alert explaining the situation and a *Collect from
 Prometheus* shortcut: the operator confirms/edits the `[start, end]` window and
 the front calls the collect endpoint, then refreshes.
+
+The section describes the current run. An experiment that was run again also
+shows an **Earlier runs** card, with one Runtime Metrics section per archived
+run: its summary and its charts (`?run=K`), and no manual collection.
 
 ## Configuration (mo-engine environment)
 
@@ -166,9 +195,10 @@ a single warning and the state is persisted as `unavailable`.
 
 - **`unavailable` and `failed` are retried by the sweep**, every
   `TELEMETRY_SWEEP_INTERVAL_SECONDS`, for the runs that ended in the last
-  `TELEMETRY_BACKFILL_HOURS`: it overwrites the block it finds (`force`). Older
-  runs are retried with *Collect from Prometheus* on the experiment page, or the
-  collect endpoint.
+  `TELEMETRY_BACKFILL_HOURS`: it claims the block it finds (`retry`), by window
+  like a first collection, so a retry cannot land on a run started since.
+  Older runs are retried with *Collect from Prometheus* on the experiment page,
+  or the collect endpoint.
 - **A NaN sample** (Prometheus answers `NaN` for a window without data) is kept
   in the raw artifact and left out of the summary's averages and maxima; the
   summary's `non_finite_samples` says how many were left out.

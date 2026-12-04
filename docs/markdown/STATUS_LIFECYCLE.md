@@ -4,14 +4,15 @@ Each of the three documents carries one of five statuses: `Waiting`,
 `Running`, `Done`, `Error`, `Cancelled`. Almost every transition belongs to a
 service. The engine starts and finishes experiments and creates generations
 and simulations. The master-node runs simulations and closes generations.
-A client changes a status only through the three `PATCH …/status` routes of
-the REST API, and only for the moves drawn here as *client*.
+A client changes a status only through the two `PATCH …/status` routes of
+the REST API — experiments and simulations — and only for the moves drawn
+here as *client*. Generations have no such route.
 
 The client rules live in one place: `rest-api/api/status_rules.py`.
 
 ## How the API answers
 
-The three routes answer alike:
+The two routes answer alike:
 
 | Code | When |
 |---|---|
@@ -57,11 +58,16 @@ stateDiagram-v2
   generation boundary, and simulations already queued still run.
 - **Run again.** Moves back to `Waiting`, from `Done`, `Error` or `Cancelled`.
   The engine then **continues** the experiment from its last generation; every
-  strategy resumes what was persisted, and nothing starts over. The
-  experiment's `start_time` is overwritten. Its
-  [firmware snapshot](FIRMWARE_TRACEABILITY.md#lifecycle) and its
-  [runtime metrics](RUNTIME_METRICS.md#experiment-document-runtime_metrics)
-  are kept from the first run.
+  strategy resumes what was persisted, and nothing starts over. What belonged
+  to the run that finished is **archived**, in the same write that moves the
+  status (`ExperimentRepository.run_again`): an entry is appended to `runs`
+  with its `start_time`, `end_time`, `resumed_at`, status, `system_message`,
+  [firmware snapshot](FIRMWARE_TRACEABILITY.md#lifecycle) and
+  [runtime metrics](RUNTIME_METRICS.md#one-block-per-run), numbered from 1,
+  and those fields are cleared. The next run then records its own: the start
+  is written when the engine starts it, and the capture and the collection act
+  on a missing block. The generations, the individuals and the Pareto front
+  span every run; the front is recomputed when the last one finishes.
 
 A `Running` experiment cannot go back to `Waiting`, because the engine would
 start it a second time.
@@ -95,8 +101,8 @@ simulate, because every genome was cached or penalised.
 failed replica (`replica_policy: repeat`). The next close decides it again.
 See the [generation state machine](../../master-node/README.md#generation-state-machine).
 
-**Clients** may move nothing. `PATCH /generations/{id}/status` refuses every
-status with 422:
+**Clients** may move nothing, and there is no route to try:
+`PATCH /generations/{id}/status` was removed, since no client used it.
 
 - `Done` or `Error` would make the engine evolve from whatever results exist
   at that moment.
@@ -137,7 +143,8 @@ attempt that took over.
 - **`Error`** covers these cases:
   - the preparation failed, or the container could not be reached;
   - the run produced nothing usable;
-  - the run exceeded `SIM_TIMEOUT_SEC`;
+  - the run exceeded `SIM_TIMEOUT_SEC` (a run that could not be stopped and
+    finished later keeps its result as `late_result`, below);
   - the result was produced without a confirmed completion (artifacts kept,
     metrics not published);
   - the result could not be collected twice;
@@ -153,12 +160,27 @@ results. Without this move, the simulation, its generation and its experiment
 would wait forever. The same write does two more things:
 
 - **It revokes the attempt** (`attempt_id` is cleared). A follower that reaches
-  the host later therefore cannot publish over the decision, and its result is
-  discarded.
+  the host later therefore cannot publish over the decision. The result it
+  brings back is kept on the simulation as a late result, below.
 - **It closes the generation** if nothing else in it is active.
 
 While the host may still answer, do not abandon its runs: the result is still
 there to be collected.
+
+**A result that comes back after its decision is kept, never published.** A
+run can outlive the decision about it: it exceeded `SIM_TIMEOUT_SEC` while its
+host was silent and could not be stopped, or it was abandoned, or the
+stale-reservation sweep expired its attempt. When it finishes and its testlog
+is brought back — by its follower, or by the health cycle from a held worker
+whose run directory still names that attempt — the simulation stays `Error`.
+Its testlog and CSV are attached (`log_cooja_id`, `csv_log_id`), its metrics go
+to `partial_metrics`, which the objective aggregation does not read, and
+`late_result` records the attempt, when it was collected, by whom, and the
+exit code. The replica was repeated as a new document, or will be; publishing
+the late one would count its seed twice. The write
+(`SimulationRepository.keep_late_result`) is conditional: only on `Error`,
+only on a failure that is this attempt's or was revoked, and only when nothing
+is attached yet.
 
 No component writes `Cancelled` on a simulation. Where one is found (an older
 record), it counts like `Error`: a replica without a result.

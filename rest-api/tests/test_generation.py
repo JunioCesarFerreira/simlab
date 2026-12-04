@@ -85,40 +85,30 @@ class TestGetGeneration:
         assert resp.status_code == 500
 
 
-# ── PATCH /{generation_id}/status ─────────────────────────────────────────────
-class TestUpdateGenerationStatus:
-    """No client may write a generation's status.
+# ── PATCH /{generation_id}/status (removed) ───────────────────────────────────
+class TestThereIsNoGenerationStatusRoute:
+    """A client cannot write a generation's status: the route does not exist.
 
-    It is decided from the generation's simulations. Set to Done, the engine
-    would evolve from whatever results existed; Cancelled is no terminal
-    state for the engine, which would then wait for ever.
+    The status is decided from the generation's simulations. Set to Done, the
+    engine would evolve from whatever results existed; Cancelled is no
+    terminal state for the engine, which would then wait for ever. No client
+    of the API used the route, so it was removed rather than kept to refuse.
     """
-
-    def patch(self, client, status, generation_id=GEN_ID):
-        return client.patch(
-            f"{BASE}/{generation_id}/status", params={"new_status": status})
 
     @pytest.mark.parametrize(
         "status", ["Waiting", "Running", "Done", "Error", "Cancelled"])
-    def test_every_status_is_refused(self, client, mock_factory, status):
-        resp = self.patch(client, status)
+    def test_patching_a_status_finds_no_route(self, client, mock_factory, status):
+        resp = client.patch(
+            f"{BASE}/{GEN_ID}/status", params={"new_status": status})
 
-        assert resp.status_code == 422
-        assert "no status" in resp.json()["detail"]
+        assert resp.status_code in (404, 405)
         mock_factory.generation_repo.update.assert_not_called()
 
-    def test_an_invalid_id_is_400_not_500(self, client, mock_factory):
-        # `ObjectId("not-an-id")` used to raise inside the generic handler.
-        resp = self.patch(client, "Done", generation_id="not-an-id")
+    def test_no_route_of_this_router_writes(self):
+        from api.endpoints.generation import router
 
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == "Invalid generation_id"
-
-    def test_an_unknown_status_is_refused(self, client, mock_factory):
-        resp = self.patch(client, "Finished")
-        assert resp.status_code == 422
-        assert "Invalid status" in resp.json()["detail"]
-        mock_factory.generation_repo.update.assert_not_called()
+        methods = {m for route in router.routes for m in route.methods}
+        assert methods <= {"GET", "HEAD"}
 
 
 # ── R19: the evidence travels with the objectives ──────────────────────────

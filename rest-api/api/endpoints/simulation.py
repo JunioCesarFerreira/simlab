@@ -148,7 +148,7 @@ def download_simulation_file(
 #: Written on a simulation abandoned through the status route.
 ABANDONED_MESSAGE = (
     "Abandoned by an operator through the API while Running; a result this "
-    "run reports later is not published"
+    "run reports later is kept on it, not published"
 )
 
 
@@ -163,9 +163,11 @@ def update_simulation_status(
     Every other status of a simulation is written by the master-node, which
     runs it, or by the engine, which creates it; the rules are in
     ``api/status_rules.py``. The attempt is revoked in the same write, so a
-    follower that reaches the host later cannot publish over the decision, and
-    the generation is closed if nothing else in it is active — the
-    master-node's periodic pass would do it too, one health cycle later.
+    follower that reaches the host later cannot publish over the decision —
+    the result it brings back is kept on the simulation as ``late_result``,
+    with its metrics unused — and the generation is closed if nothing else in
+    it is active; the master-node's periodic pass would do it too, one health
+    cycle later.
 
     Only for a host that is gone for good: while it may come back, the result
     is still there to be collected.

@@ -20,6 +20,8 @@ from bson import ObjectId
 from pylib import benchmarks, moo_metrics
 from pylib.batch_input import validate_batch_input
 from pylib.db import MongoRepository
+from pylib.db.models.enums import EnumStatus
+from pylib.db.repositories.experiment import ExperimentRepository
 from pylib.firmware_snapshot import iter_snapshot_files
 from pylib.seed_aggregation import objective_aggregators
 from api.dependencies import get_factory
@@ -226,11 +228,21 @@ def update_experiment_status(
     Running, Done and Error are the engine's to set. Moving a running
     experiment back to Waiting let the engine start it a second time. The
     rules are in ``api/status_rules.py``.
+
+    Back to Waiting is *running it again*: the engine continues from the last
+    generation, and the run that finished is archived in ``runs`` — its start
+    and end, its status and message, its firmware snapshot and its runtime
+    metrics — in the same write, so the next run records its own.
     """
     object_id(experiment_id, "experiment_id")
     allowed_from = client_move(new_status, EXPERIMENT_STATUS_FROM, owner="the engine")
     try:
-        if factory.experiment_repo.update_status_from(experiment_id, new_status, allowed_from):
+        if new_status == EnumStatus.WAITING.value:
+            moved = factory.experiment_repo.run_again(experiment_id, allowed_from)
+        else:
+            moved = factory.experiment_repo.update_status_from(
+                experiment_id, new_status, allowed_from)
+        if moved:
             return True
         doc = factory.experiment_repo.get(experiment_id)
     except Exception as e:
@@ -292,19 +304,27 @@ def get_experiment_placement(
 
 # ── Firmware traceability ────────────────────────────────────────────────────
 
+#: An execution of the experiment, by number: 1 is the first run, and the
+#: current one is ``len(runs) + 1``. Left out, the current one.
+RUN_QUERY = Query(None, ge=1, description=(
+    "Which execution: an archived run's number (1, 2, …) or the current one's; "
+    "the current one when left out"))
+
+
 @router.get("/{experiment_id}/firmware", response_model=FirmwareSnapshotDto)
 def get_experiment_firmware(
     experiment_id: str,
+    run: Optional[int] = RUN_QUERY,
     factory: MongoRepository = Depends(get_factory)
 ) -> FirmwareSnapshotDto:
-    """Firmware snapshot captured when the experiment started.
+    """Firmware snapshot captured when the experiment (or the run ``run``) started.
 
     404 when the experiment ran before firmware tracking existed (or has not
     started yet): snapshots are never backfilled, since copying the *current*
     state of a shared repository into a past run would fake its provenance.
     """
     try:
-        snapshot = factory.experiment_repo.get_firmware_snapshot(experiment_id)
+        snapshot = factory.experiment_repo.get_firmware_snapshot(experiment_id, run=run)
     except bson_errors.InvalidId:
         raise HTTPException(status_code=400, detail="Invalid experiment_id")
     except Exception as e:
@@ -320,11 +340,12 @@ def get_experiment_firmware(
 def get_experiment_firmware_file_content(
     experiment_id: str,
     file_id: str,
+    run: Optional[int] = RUN_QUERY,
     factory: MongoRepository = Depends(get_factory)
 ) -> PlainTextResponse:
-    """Raw text of a single firmware file captured for this experiment."""
+    """Raw text of a single firmware file captured for this experiment (or run)."""
     try:
-        snapshot = factory.experiment_repo.get_firmware_snapshot(experiment_id)
+        snapshot = factory.experiment_repo.get_firmware_snapshot(experiment_id, run=run)
         if not snapshot:
             raise HTTPException(status_code=404, detail="No firmware snapshot for this experiment")
 
@@ -370,9 +391,10 @@ def _downsample_points(points: list[list[float]], max_points: int) -> list[list[
 def get_experiment_runtime_metrics(
     experiment_id: str,
     max_points: int = Query(1000, ge=10, le=20000),
+    run: Optional[int] = RUN_QUERY,
     factory: MongoRepository = Depends(get_factory),
 ) -> dict:
-    """Full runtime-metrics time series of an experiment.
+    """Full runtime-metrics time series of an experiment (or of the run ``run``).
 
     Loads the raw telemetry artifact from GridFS, reconstructs every series
     and downsamples each one to at most ``max_points`` samples. The summary
@@ -384,8 +406,11 @@ def get_experiment_runtime_metrics(
     doc = factory.experiment_repo.get(experiment_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Experiment not found")
+    execution = ExperimentRepository.execution(doc, run)
+    if execution is None:
+        raise HTTPException(status_code=404, detail=f"Experiment has no run {run}")
 
-    rm: dict = doc.get("runtime_metrics") or {}
+    rm: dict = execution.get("runtime_metrics") or {}
     if not rm:
         raise HTTPException(
             status_code=404,

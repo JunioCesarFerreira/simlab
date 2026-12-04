@@ -34,7 +34,7 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-def _collect_later(mongo, exp_doc: dict, delay: float, force: bool = False) -> None:
+def _collect_later(mongo, exp_doc: dict, delay: float, retry: bool = False) -> None:
     exp_id = str(exp_doc["_id"])
     started_at = exp_doc.get("start_time")
     finished_at = exp_doc.get("end_time")
@@ -47,7 +47,7 @@ def _collect_later(mongo, exp_doc: dict, delay: float, force: bool = False) -> N
     def _do() -> None:
         if delay > 0:
             time.sleep(delay)
-        collect_and_store(mongo, exp_id, started_at, finished_at, force=force)
+        collect_and_store(mongo, exp_id, started_at, finished_at, retry=retry)
 
     Thread(target=_do, daemon=True, name=f"telemetry-{exp_id}").start()
 
@@ -70,13 +70,15 @@ def _run_sweep(mongo, backfill_hours: float, stale_claim_seconds: float) -> None
         return
     for doc in pending:
         # Fresh runs (no block yet) go through the atomic claim; runs already
-        # carrying a retryable block must be overwritten, so force those.
-        force = bool(doc.get("runtime_metrics"))
+        # carrying a retryable block are claimed over it. Both by window: if
+        # the experiment was run again since this read, neither lands on the
+        # run that started.
+        retry = bool(doc.get("runtime_metrics"))
         logger.info(
             "[telemetry] backfilling runtime metrics for %s%s",
-            doc["_id"], " (retry)" if force else "",
+            doc["_id"], " (retry)" if retry else "",
         )
-        _collect_later(mongo, doc, delay=0.0, force=force)
+        _collect_later(mongo, doc, delay=0.0, retry=retry)
 
 
 def start_runtime_metrics_watcher(mongo) -> bool:

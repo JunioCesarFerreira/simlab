@@ -56,7 +56,8 @@ def capture_firmware_snapshot(
         return None
 
     try:
-        if not mongo.experiment_repo.claim_firmware_snapshot(experiment_id, utc_now()):
+        claim_id = mongo.experiment_repo.claim_firmware_snapshot(experiment_id, utc_now())
+        if not claim_id:
             log.info("[firmware] Snapshot already present for experiment %s.", experiment_id)
             return None
     except Exception:
@@ -70,7 +71,11 @@ def capture_firmware_snapshot(
         block = _block(STATUS_FAILED, repositories=[], error=str(e))
 
     try:
-        mongo.experiment_repo.set_firmware_snapshot(experiment_id, dict(block))
+        # Written where the claim is: if the experiment was run again while
+        # this copied, the claim — and this capture — belong to the archived
+        # run, not to the next one.
+        mongo.experiment_repo.set_firmware_snapshot(
+            experiment_id, dict(block), claim_id=claim_id)
     except Exception:
         log.exception("[firmware] Failed to persist snapshot for experiment %s", experiment_id)
         return None

@@ -75,6 +75,9 @@ def wired(entry, monkeypatch, tmp_path):
         mongo.simulation_repo.mark_done.return_value = True
         mongo.simulation_repo.mark_error.return_value = True
         mongo.simulation_repo.requeue.return_value = True
+        # Refused unless a test says otherwise: a refused publication is a
+        # takeover, and a taken-over simulation takes no late result.
+        mongo.simulation_repo.keep_late_result.return_value = False
         mongo.resource_repo.mark_busy.return_value = mark_busy
         mongo.resource_repo.is_held_by.return_value = held
         mongo.resource_repo.release.return_value = {

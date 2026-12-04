@@ -5,6 +5,20 @@ from bson import ObjectId
 from pylib.config.simulator import SimulationConfig
 
 
+class LateResult(TypedDict, total=False):
+    """A result that came back after its simulation had been failed.
+
+    Kept on the failed simulation — testlog, CSV and ``partial_metrics`` —
+    and never published: the decision stood, and the replica was repeated.
+    Written by ``SimulationRepository.keep_late_result``.
+    """
+    attempt_id: str        # the attempt whose run produced it
+    collected_at: datetime
+    collected_by: str      # "runner" (its follower) or "health" (a held worker)
+    exit_code: Optional[int]  # what run.exit said; None when nothing was recorded
+    note: str
+
+
 class Simulation(TypedDict):
     id: str
     experiment_id: ObjectId
@@ -38,3 +52,5 @@ class Simulation(TypedDict):
     # One copy of a scalability wave. The scheduler never holds it for a
     # faster worker: the wave only measures N if its N run at the same time.
     benchmark: NotRequired[bool]
+    # A result that came back after this simulation was failed; see LateResult.
+    late_result: NotRequired[LateResult]

@@ -414,6 +414,26 @@ export interface ExperimentInfoDto {
   synthetic_bench?: string | null;
 }
 
+/**
+ * One earlier execution of an experiment, archived when it was run again.
+ *
+ * Running an experiment again continues it from its last generation; what
+ * belongs to one execution — its window, how it ended, the firmware it ran and
+ * the telemetry measured over it — is kept here instead of being overwritten.
+ * `number` counts executions from 1; the current one is `runs.length + 1`.
+ */
+export interface ExperimentRunDto {
+  number: number;
+  status: ExperimentStatus;
+  system_message?: string | null;
+  start_time?: ISODateTime | null;
+  end_time?: ISODateTime | null;
+  resumed_at?: ISODateTime | null;
+  archived_at?: ISODateTime | null;
+  runtime_metrics?: RuntimeMetricsDto | null;
+  firmware_snapshot?: FirmwareSnapshotDto | null;
+}
+
 export interface ExperimentDto {
   id: ID;
   name: string;
@@ -430,6 +450,8 @@ export interface ExperimentDto {
   analysis_files?: Record<string, ID>;
   runtime_metrics?: RuntimeMetricsDto | null;
   firmware_snapshot?: FirmwareSnapshotDto | null;
+  /** Earlier executions, oldest first. Empty unless it was run again. */
+  runs?: ExperimentRunDto[];
 }
 
 export interface ExperimentFullDto extends ExperimentDto {
@@ -508,6 +530,22 @@ export interface PlacementDto {
   remote_pid?: number | null;
 }
 
+/**
+ * A result that came back after the simulation had been failed.
+ *
+ * Its testlog and CSV are the simulation's own `log_cooja_id` and
+ * `csv_log_id`; its metrics are not used, and the status stays `Error`.
+ */
+export interface LateResultDto {
+  attempt_id?: string | null;
+  collected_at?: ISODateTime | null;
+  /** `runner` (its follower) or `health` (a held worker). */
+  collected_by?: string;
+  /** What `run.exit` said; null when the run recorded none. */
+  exit_code?: number | null;
+  note?: string;
+}
+
 export interface SimulationDto {
   id: ID;
   experiment_id: ID;
@@ -528,6 +566,8 @@ export interface SimulationDto {
   network_metrics: FloatMap;
   dodag?: DodagInfo | null;
   placement?: PlacementDto | null;
+  /** Present only when the run's result came back after it was failed. */
+  late_result?: LateResultDto | null;
 }
 
 /* -------------------------------------------------------

@@ -66,13 +66,20 @@ export async function createExperiment(payload: ExperimentCreateDto): Promise<st
   return data;
 }
 
+/**
+ * The telemetry series of the current run, or of the earlier run numbered
+ * `run` (1 is the first; see `ExperimentDto.runs`).
+ */
 export async function getRuntimeMetricsSeries(
   id: string,
   maxPoints = 1000,
+  run?: number,
 ): Promise<RuntimeMetricsSeriesResponseDto> {
+  const params: Record<string, number> = { max_points: maxPoints };
+  if (run !== undefined) params.run = run;
   const { data } = await client.get<RuntimeMetricsSeriesResponseDto>(
     `/experiments/${id}/runtime-metrics`,
-    { params: { max_points: maxPoints } },
+    { params },
   );
   return data;
 }
@@ -127,10 +134,16 @@ export async function getFirmwareSnapshot(id: string): Promise<FirmwareSnapshotD
 export async function getFirmwareFileContent(
   experimentId: string,
   fileId: string,
+  run?: number,
 ): Promise<string> {
   const { data } = await client.get<string>(
     `/experiments/${experimentId}/firmware/files/${fileId}/content`,
-    { responseType: "text", transformResponse: [(v) => v] },
+    {
+      responseType: "text",
+      transformResponse: [(v) => v],
+      // An earlier run's snapshot; left out, the current run's.
+      ...(run !== undefined ? { params: { run } } : {}),
+    },
   );
   return data;
 }

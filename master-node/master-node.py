@@ -23,6 +23,7 @@ from lib.detached import (
     DetachedRun,
     LaunchUnconfirmed,
     RunOutcome,
+    RunState,
     inspect_dir,
     inspect_run,
 )
@@ -30,6 +31,7 @@ from lib.dns_watch import RESTART_EXIT_CODE, ResolverWatch
 from lib.health import HealthMonitor
 from lib.recovery import reconcile_occupied_resources
 from lib.scheduler import (
+    LATE_RESULT_NOTE,
     CollectionFailed,
     Dispatcher,
     ForeignRun,
@@ -508,102 +510,138 @@ def run_cooja_simulation(
     """
     sim_oid = ObjectId(sim["_id"]) if not isinstance(sim["_id"], ObjectId) else sim["_id"]
     where = transport.plan.describe()
-    log_path = f"{SET.local_log_dir}/sim_{sim_oid}.log"
-    csv_path = f"{SET.local_log_dir}/sim_{sim_oid}.csv"
-    try:
-        runner = DetachedRun(
-            transport, poll_interval_sec=SET.run_poll_interval_sec,
-            attempt_id=attempt_id)
-        # Nothing below catches anything but its own business: a blanket
-        # `except Exception` here is what hid the control exceptions from the
-        # caller and made its quarantine and re-queue unreachable.
+    runner = DetachedRun(
+        transport, poll_interval_sec=SET.run_poll_interval_sec,
+        attempt_id=attempt_id)
+    # Nothing below catches anything but its own business: a blanket
+    # `except Exception` here is what hid the control exceptions from the
+    # caller and made its quarantine and re-queue unreachable.
 
-        if adopt_pid:
-            log.info("[%s] Resuming simulation %s (pid %s)", where, sim_oid, adopt_pid)
-            runner.attach(adopt_pid)
-            outcome = _resume_outcome(sim, transport, runner, adopt_pid, where, sim_oid)
-        else:
-            log.info("[%s] Starting simulation %s", where, sim_oid)
-            # No `cd` and no channel: the run is launched in its own session
-            # with its output going to a file, so the JVM outlives a dropped
-            # connection instead of being killed by SIGHUP.
-            command = (
-                f"/opt/java/openjdk/bin/java --enable-preview "
-                f"-Xms{SET.jvm_xms} -Xmx{SET.jvm_xmx} "
-                f"-jar build/libs/cooja.jar --no-gui simulation.csc"
-            )
+    if adopt_pid:
+        log.info("[%s] Resuming simulation %s (pid %s)", where, sim_oid, adopt_pid)
+        runner.attach(adopt_pid)
+        outcome = _resume_outcome(sim, transport, runner, adopt_pid, where, sim_oid)
+    else:
+        log.info("[%s] Starting simulation %s", where, sim_oid)
+        # No `cd` and no channel: the run is launched in its own session
+        # with its output going to a file, so the JVM outlives a dropped
+        # connection instead of being killed by SIGHUP.
+        command = (
+            f"/opt/java/openjdk/bin/java --enable-preview "
+            f"-Xms{SET.jvm_xms} -Xmx{SET.jvm_xmx} "
+            f"-jar build/libs/cooja.jar --no-gui simulation.csc"
+        )
+        try:
+            handle = runner.launch(command)
+        except LaunchUnconfirmed as error:
+            # Something may be executing with nobody holding its pid.
+            # Reported as an ordinary failure, the container went back to
+            # the pool with a simulation on it (R05.4).
+            raise TerminationUnconfirmed(str(error)) from error
+        if on_started is not None:
             try:
-                handle = runner.launch(command)
-            except LaunchUnconfirmed as error:
-                # Something may be executing with nobody holding its pid.
-                # Reported as an ordinary failure, the container went back to
-                # the pool with a simulation on it (R05.4).
-                raise TerminationUnconfirmed(str(error)) from error
-            if on_started is not None:
-                try:
-                    on_started(handle.pid)
-                except LostOwnership as error:
-                    # The container was handed to someone else while this run
-                    # was starting. The pool already believes it is free, so
-                    # the JVM has to go before a second simulation lands on
-                    # the same worker.
-                    log.warning(
-                        "[%s] Lost the container for %s during launch; "
-                        "stopping the run", where, sim_oid,
-                    )
-                    # The answer is the point. It was discarded, so a run that
-                    # refused to stop on a container the pool already believed
-                    # free was re-queued with nothing taking that worker out
-                    # of the pool (R05.2).
-                    raise LostOwnership(
-                        str(error), stopped=runner.terminate()) from error
-            outcome = runner.wait(
-                timeout_sec=SET.sim_timeout_sec or None,
-                on_output=lambda text: log.info(
-                    "[cooja][%s] %s", where, text.rstrip()),
-            )
-
-        if outcome.foreign:
-            # Nothing may be collected, stopped or cleared on this attempt's
-            # behalf. The simulation is failed and the worker held.
-            raise ForeignRun(outcome.message)
-
-        confirmed = True
-        if not outcome.completed:
-            # Timed out, killed from outside, or contact never came back. The
-            # distinction is already in the outcome; what matters here is that
-            # no result is fabricated from an incomplete run.
-            if outcome.stopped is False:
-                # Something may still be running in there. Distinguished from
-                # a plain failure because the container must not go back to
-                # the pool as though it were idle.
-                raise TerminationUnconfirmed(
-                    outcome.message or "the run could not be stopped")
-            # Before writing the run off: are there bytes on the container?
-            # A process reaped without recording an exit code leaves a
-            # complete-looking testlog behind, and deleting it was the only
-            # thing the previous code could do with it. They are collected and
-            # kept, but **not** published as a result — see `confirmed` below.
-            leftover = _leftover_result(transport, runner, where)
-            if leftover is None:
-                raise RunFailed(
-                    outcome.message or "the simulation did not complete"
+                on_started(handle.pid)
+            except LostOwnership as error:
+                # The container was handed to someone else while this run
+                # was starting. The pool already believes it is free, so
+                # the JVM has to go before a second simulation lands on
+                # the same worker.
+                log.warning(
+                    "[%s] Lost the container for %s during launch; "
+                    "stopping the run", where, sim_oid,
                 )
-            log.warning(
-                "[%s] %s left %d bytes of testlog with no exit code; keeping "
-                "them as an unconfirmed result", where, sim_oid, leftover,
-            )
-            confirmed = False
-        elif outcome.exit_code not in (0, None):
-            # Recorded rather than fatal: Cooja has exited non-zero while
-            # still producing a usable testlog, and the previous
-            # implementation ignored the status entirely. The CSV check below
-            # remains the arbiter of success.
-            log.warning(
-                "[%s] Cooja exited with status %s after %.0fs",
-                where, outcome.exit_code, outcome.elapsed_sec,
-            )
+                # The answer is the point. It was discarded, so a run that
+                # refused to stop on a container the pool already believed
+                # free was re-queued with nothing taking that worker out
+                # of the pool (R05.2).
+                raise LostOwnership(
+                    str(error), stopped=runner.terminate()) from error
+        outcome = runner.wait(
+            timeout_sec=SET.sim_timeout_sec or None,
+            on_output=lambda text: log.info(
+                "[cooja][%s] %s", where, text.rstrip()),
+        )
 
+    if outcome.foreign:
+        # Nothing may be collected, stopped or cleared on this attempt's
+        # behalf. The simulation is failed and the worker held.
+        raise ForeignRun(outcome.message)
+
+    confirmed = True
+    if not outcome.completed:
+        # Timed out, killed from outside, or contact never came back. The
+        # distinction is already in the outcome; what matters here is that
+        # no result is fabricated from an incomplete run.
+        if outcome.stopped is False:
+            # Something may still be running in there. Distinguished from
+            # a plain failure because the container must not go back to
+            # the pool as though it were idle.
+            raise TerminationUnconfirmed(
+                outcome.message or "the run could not be stopped")
+        # Before writing the run off: are there bytes on the container?
+        # A process reaped without recording an exit code leaves a
+        # complete-looking testlog behind, and deleting it was the only
+        # thing the previous code could do with it. They are collected and
+        # kept, but **not** published as a result — see `confirmed` below.
+        leftover = _leftover_result(transport, runner, where)
+        if leftover is None:
+            raise RunFailed(
+                outcome.message or "the simulation did not complete"
+            )
+        log.warning(
+            "[%s] %s left %d bytes of testlog with no exit code; keeping "
+            "them as an unconfirmed result", where, sim_oid, leftover,
+        )
+        confirmed = False
+    elif outcome.exit_code not in (0, None):
+        # Recorded rather than fatal: Cooja has exited non-zero while
+        # still producing a usable testlog, and the previous
+        # implementation ignored the status entirely. The CSV check below
+        # remains the arbiter of success.
+        log.warning(
+            "[%s] Cooja exited with status %s after %.0fs",
+            where, outcome.exit_code, outcome.elapsed_sec,
+        )
+
+    return _collect_result(
+        sim, transport, mongo, runner,
+        confirmed=confirmed, exit_code=outcome.exit_code)
+
+
+def _collect_result(
+    sim: Simulation,
+    transport: SSHTransport,
+    mongo: MongoRepository,
+    runner: DetachedRun,
+    *,
+    confirmed: bool,
+    exit_code: int | None,
+    stem: str | None = None,
+) -> RunReport:
+    """Bring a finished run's testlog back, store it in GridFS and measure it.
+
+    The second half of ``run_cooja_simulation``, kept apart because a result
+    can also come back *late* — after its simulation was failed — and that
+    one is collected by the health cycle through exactly these steps
+    (``build_late_collector``). One collection, so the two cannot drift.
+
+    ``confirmed`` says whether the run's own completion was confirmed and
+    travels in the report, with ``exit_code``. ``stem`` names the local
+    files; a late collection uses its own, so it never shares them with a
+    follower of the same simulation.
+
+    Raises ``CollectionFailed`` with the stage that failed, and ``ForeignRun``
+    when the run directory, asked after the download, names another attempt.
+    The local files are always removed; the remote ones are the caller's to
+    clear, because clearing them is safe exactly when the caller knows
+    nothing is still using the container.
+    """
+    sim_oid = ObjectId(sim["_id"]) if not isinstance(sim["_id"], ObjectId) else sim["_id"]
+    where = transport.plan.describe()
+    stem = stem or f"sim_{sim_oid}"
+    log_path = f"{SET.local_log_dir}/{stem}.log"
+    csv_path = f"{SET.local_log_dir}/{stem}.csv"
+    try:
         log.info("[%s] Copying log to %s", where, log_path)
         # From here on the run is over and its result exists on the container.
         # A failure is therefore a *collection* failure, which the caller can
@@ -714,6 +752,7 @@ def run_cooja_simulation(
                     "this result is not confirmed"
                 ),
                 note=note,
+                exit_code=exit_code,
             )
 
         log.warning(
@@ -725,12 +764,9 @@ def run_cooja_simulation(
             log_id=log_id, csv_id=csv_id, metrics={}, dodag=None,
             confirmed=False,
             reason="the testlog converted to no CSV, so no metrics could be computed",
+            exit_code=exit_code,
         )
     finally:
-        # Only what this function created locally. The remote artifacts are
-        # the caller's to clear, because clearing them is safe exactly when
-        # the caller knows nothing is still using the container — and that is
-        # the judgement the caller makes.
         for path in (log_path, csv_path):
             try:
                 Path(path).unlink(missing_ok=True)
@@ -871,6 +907,152 @@ def build_liveness_probe(opener: SecretOpener) -> Callable:
             return None
 
     return probe
+
+
+def _discard_blobs(mongo: MongoRepository, *file_ids) -> None:
+    """Remove blobs a collection stored and nothing will reference."""
+    for file_id in file_ids:
+        if file_id is None:
+            continue
+        try:
+            mongo.fs_handler.delete_file(str(file_id))
+        except Exception:
+            log.exception("Could not remove orphaned file %s", file_id)
+
+
+def _clear_late_run(host: dict, resource: dict, opener: SecretOpener, where: str) -> None:
+    """Clear the files of a run whose late result is already kept. Best-effort."""
+    try:
+        with build_transport(host, resource, opener) as transport:
+            transport.cleanup(list(RUN_ARTIFACTS))
+    except Exception:
+        log.warning("[%s] Could not clear the files of a kept late result", where,
+                    exc_info=True)
+
+
+def build_late_collector(opener: SecretOpener, mongo: MongoRepository) -> Callable:
+    """Collect a result that came back after its simulation was failed.
+
+    A run can outlive the decision about it. The follower ends it at
+    ``SIM_TIMEOUT_SEC`` even while its host is silent, and when the stop
+    cannot be confirmed the simulation is failed and the worker held
+    (``termination_unknown``). The run, detached, may finish anyway, and its
+    testlog then sat on the held worker until a person cleared the hold —
+    with ``util/recover_result.py`` or by deciding the bytes were not needed.
+
+    The health cycle calls this instead, for a held worker whose run directory
+    still names the held attempt and holds a testlog with nothing alive. The
+    testlog is collected by the same steps as any result
+    (``_collect_result``), the run directory is asked again after the
+    download, and the result is kept on the failed simulation
+    (``keep_late_result``): log, CSV and ``partial_metrics``, never published.
+    The replica was repeated, or will be; publishing would count its seed
+    twice. The run's files are then cleared from the container.
+
+    Returns ``True`` once the result is kept — the bytes on the container are
+    then no longer the only copy, and the hold may go. ``False`` leaves
+    everything as it was: the worker stays held, and the next cycle asks
+    again.
+    """
+
+    def collect(host: dict, resource: dict, record: dict, state: RunState) -> bool:
+        attempt_id = record.get("attempt_id")
+        simulation_id = record.get("simulation_id")
+        where = f"{host.get('name')}/{resource.get('name')}"
+        if not attempt_id or not simulation_id:
+            return False
+        sim = mongo.simulation_repo.get(str(simulation_id))
+        if sim is None or sim.get("status") != EnumStatus.ERROR:
+            # Only a *failed* simulation takes a late result. Anything else
+            # was re-queued or published since, and the bytes are left for a
+            # person to judge.
+            log.warning(
+                "[%s] The late result of %s is not kept: the simulation is %s",
+                where, simulation_id,
+                "gone" if sim is None else sim.get("status"))
+            return False
+        sim_oid = ObjectId(sim["_id"])
+        if (sim.get("late_result") or {}).get("attempt_id") == str(attempt_id):
+            # Kept by an earlier pass whose cleanup or release did not happen.
+            # Keeping it again would be refused, and the hold would then never
+            # go: what is on the container is a copy, so only the files are
+            # cleared now.
+            log.info("[%s] The late result of %s is already kept", where, sim_oid)
+            _clear_late_run(host, resource, opener, where)
+            return True
+        report: RunReport | None = None
+        kept = False
+        try:
+            transport = build_transport(host, resource, opener)
+            with transport:
+                runner = DetachedRun(transport, attempt_id=str(attempt_id))
+                pid = record.get("remote_pid") or resource.get("remote_pid")
+                if pid:
+                    runner.attach(int(pid))
+                report = _collect_result(
+                    sim, transport, mongo, runner,
+                    confirmed=state.finished, exit_code=state.exit_code,
+                    stem=f"sim_{sim_oid}_late")
+                kept = mongo.simulation_repo.keep_late_result(
+                    sim_oid, str(attempt_id),
+                    log_id=report.log_id, csv_id=report.csv_id,
+                    partial_metrics=report.metrics or {},
+                    late={
+                        "collected_by": "health",
+                        "exit_code": state.exit_code,
+                        "note": LATE_RESULT_NOTE,
+                    },
+                )
+                if not kept:
+                    log.warning(
+                        "[%s] %s no longer takes a late result (it is no "
+                        "longer this attempt's failure, or already carries "
+                        "artifacts); the worker stays held", where, sim_oid)
+                    _discard_blobs(mongo, report.log_id, report.csv_id)
+                    return False
+                # Kept: what is on the container is a copy now. Best-effort,
+                # like every remote cleanup; the next run clears it anyway. A
+                # failure here must not read as "not kept".
+                try:
+                    transport.cleanup(list(RUN_ARTIFACTS))
+                except Exception:
+                    log.warning(
+                        "[%s] Kept the late result of %s, but could not clear "
+                        "its files", where, sim_oid, exc_info=True)
+        except ForeignRun as error:
+            log.error("[%s] Late result of %s not collected: %s", where, sim_oid, error)
+            _discard_blobs(mongo, *(
+                (report.log_id, report.csv_id) if report else ()))
+            return False
+        except CollectionFailed as error:
+            log.warning(
+                "[%s] The late result of %s could not be collected (%s): %s; "
+                "trying again next cycle", where, sim_oid, error.stage, error)
+            _discard_blobs(mongo, error.log_id, error.csv_id)
+            return False
+        except Exception as error:
+            if kept:
+                # The session failed on its way out. The result is kept and
+                # its blobs are referenced: they must not be removed.
+                log.warning(
+                    "[%s] Kept the late result of %s; the session then "
+                    "failed: %s", where, sim_oid, error)
+            else:
+                # Unreachable again, or the record write failed. Nothing kept,
+                # so nothing stored may stay behind either.
+                log.warning(
+                    "[%s] The late result of %s could not be kept: %s; trying "
+                    "again next cycle", where, sim_oid, error)
+                if report is not None:
+                    _discard_blobs(mongo, report.log_id, report.csv_id)
+                return False
+        log.warning(
+            "[%s] Simulation %s had been failed, and its run finished later "
+            "(exit %s): its result is kept on it, not published",
+            where, sim_oid, state.exit_code)
+        return True
+
+    return collect
 
 
 def build_dispatcher(
@@ -1038,6 +1220,9 @@ def main() -> None:
         # unresolved comes back only when the container says it has nothing
         # alive and nothing left behind.
         inspect_run=build_liveness_probe(opener),
+        # Or when what it left behind is the late result of the attempt the
+        # hold was made for, and has been kept on its failed simulation.
+        collect_late=build_late_collector(opener, mongo),
     )
 
     reconcile()

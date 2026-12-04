@@ -689,7 +689,7 @@ class TestTerminate:
 
         assert run.terminate(grace_sec=1) is False
         command = transport.commands[-1]
-        assert f'[ "$T" != attempt-A ]' in command
+        assert '[ "$T" != attempt-A ]' in command
         assert command.index("$T") < command.index("kill -TERM")
 
     def test_something_left_alive_is_not_a_success(self):

@@ -131,6 +131,54 @@ class TestPlacementIsPublished:
         assert body["placement"]["resource_name"] == "vm8-cooja2"
 
 
+class TestALateResultIsPublishedAsSuch:
+    """A result that came back after the simulation was failed is said so.
+
+    Its testlog is the simulation's log, and without this the GUI showed an
+    ``Error`` simulation with a log and nothing saying why, or that its
+    metrics were not used.
+    """
+
+    def _fetch(self, client, mock_factory, doc):
+        mock_factory.simulation_repo.find_by_status.return_value = [doc]
+        return client.get(f"{BASE}/by-status/Error").json()[0]
+
+    def test_it_carries_who_collected_it_and_how_the_run_ended(self, client, mock_factory):
+        doc = {**sample_simulation(), "status": "Error",
+               "late_result": {
+                   "attempt_id": "attempt-A", "collected_by": "health",
+                   "exit_code": 0, "note": "kept, not used",
+                   "collected_at": "2026-12-03T10:00:00Z",
+                   "anything_else": "is not passed on",
+               }}
+
+        late = self._fetch(client, mock_factory, doc)["late_result"]
+
+        assert late["attempt_id"] == "attempt-A"
+        assert late["collected_by"] == "health"
+        assert late["exit_code"] == 0
+        assert late["note"] == "kept, not used"
+        assert "anything_else" not in late
+
+    def test_a_run_that_recorded_no_exit_code_says_so(self, client, mock_factory):
+        doc = {**sample_simulation(), "status": "Error",
+               "late_result": {"attempt_id": "attempt-A", "exit_code": None}}
+
+        assert self._fetch(client, mock_factory, doc)["late_result"]["exit_code"] is None
+
+    def test_every_other_simulation_has_none(self, client, mock_factory):
+        assert self._fetch(client, mock_factory, sample_simulation())["late_result"] is None
+
+    def test_a_client_cannot_write_one(self, client, mock_factory):
+        mock_factory.simulation_repo.insert.return_value = ObjectId(SIM_ID)
+        payload = {**_VALID_PAYLOAD, "late_result": {"attempt_id": "forged"}}
+
+        client.post(f"{BASE}/", json=payload)
+
+        stored = mock_factory.simulation_repo.insert.call_args.args[0]
+        assert "late_result" not in stored
+
+
 # ── GET /by-individual/{individual_id} ───────────────────────────────────────
 class TestGetSimulationsByIndividual:
     """The individual id is a chromosome hash, so the experiment scopes it.

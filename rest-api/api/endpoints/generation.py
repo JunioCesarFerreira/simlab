@@ -5,7 +5,6 @@ from pylib.db import MongoRepository
 from api.dependencies import get_factory
 from api.domain.generation import GenerationDto
 from api.mappers.generation import generation_from_mongo
-from api.status_rules import GENERATION_STATUS_FROM, client_move, object_id
 
 router = APIRouter()
 
@@ -58,25 +57,3 @@ def get_generation(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-
-@router.patch("/{generation_id}/status", response_model=bool)
-def update_generation_status(generation_id: str, new_status: str) -> bool:
-    """Refused for every status: a generation's status is decided from its simulations.
-
-    The master-node closes a generation (``Done`` or ``Error``) once nothing
-    in it is active, and the engine reopens one (``Running``) to repeat a
-    failed replica. Nothing a client could write is safe: ``Done`` or
-    ``Error`` makes the engine evolve from whatever results exist, and
-    ``Cancelled`` is no terminal state for the engine, which would then wait
-    for ever. To stop an experiment, cancel the experiment.
-
-    Kept, rather than removed, so a client that tries gets the reason instead
-    of a 405. An invalid id is a 400, an unknown status a 422, and any status
-    a 422. See ``api/status_rules.py``.
-    """
-    object_id(generation_id, "generation_id")
-    client_move(
-        new_status, GENERATION_STATUS_FROM,
-        owner="the master-node (Done, Error) and the engine (Waiting, Running)")
-    # The table is empty, so `client_move` has already refused.
-    raise AssertionError("GENERATION_STATUS_FROM must stay empty")

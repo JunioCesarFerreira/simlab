@@ -231,10 +231,14 @@ class TestRequeue:
 
 
 def _matches(document: dict, flt: dict) -> bool:
-    """The subset of a MongoDB filter these writes use: equality and ``$ne``."""
+    """The subset of a MongoDB filter these writes use: equality, ``$ne`` and
+    ``$in``. As in MongoDB, a missing field compares as ``None``."""
     for key, wanted in flt.items():
         if isinstance(wanted, dict) and "$ne" in wanted:
             if document.get(key) == wanted["$ne"]:
+                return False
+        elif isinstance(wanted, dict) and "$in" in wanted:
+            if document.get(key) not in wanted["$in"]:
                 return False
         elif document.get(key) != wanted:
             return False
@@ -392,6 +396,96 @@ class TestAbandon:
 
     def test_the_unconditional_status_write_is_gone(self):
         assert not hasattr(SimulationRepository, "update_status")
+
+
+class TestKeepLateResult:
+    """A result that came back after its simulation was failed is kept, never published.
+
+    The replica has been repeated by then, or is about to be, so publishing
+    would count its seed twice and rewrite a decision the engine acted on.
+    Every condition of the write is checked against a document it must, or
+    must not, change.
+    """
+
+    LOG, CSV = ObjectId(), ObjectId()
+
+    def _keep(self, repo, coll, document, attempt=ATTEMPT):
+        coll.update_one.side_effect = _applying(document)
+        return repo.keep_late_result(
+            SIM_OID, attempt, log_id=self.LOG, csv_id=self.CSV,
+            partial_metrics={"latency": 1.5},
+            late={"collected_by": "health", "exit_code": 0, "note": "late"})
+
+    def _failed(self, **over):
+        # As the engine creates it: empty strings where no artifact is yet.
+        doc = {"_id": SIM_OID, "status": "Error", "attempt_id": ATTEMPT,
+               "system_message": "the simulation exceeded SIM_TIMEOUT_SEC",
+               "log_cooja_id": "", "csv_log_id": "", "network_metrics": {}}
+        doc.update(over)
+        return doc
+
+    def test_it_is_kept_on_this_attempts_failure(self, simulations):
+        repo, coll = simulations
+        document = self._failed()
+
+        assert self._keep(repo, coll, document) is True
+
+        assert document["status"] == "Error"
+        assert document["system_message"].startswith("the simulation exceeded")
+        assert document["log_cooja_id"] == self.LOG
+        assert document["csv_log_id"] == self.CSV
+        # Under partial_metrics, which the objective aggregation does not read.
+        assert document["partial_metrics"] == {"latency": 1.5}
+        assert document["partial"] is True
+        assert document["network_metrics"] == {}
+        late = document["late_result"]
+        assert late["attempt_id"] == ATTEMPT
+        assert late["collected_by"] == "health"
+        assert late["exit_code"] == 0
+        assert late["collected_at"].tzinfo is not None
+
+    def test_it_is_kept_on_an_abandoned_simulation(self, simulations):
+        """Abandoning revokes the attempt; the late result is still its own."""
+        repo, coll = simulations
+        document = self._failed(attempt_id=None)
+
+        assert self._keep(repo, coll, document) is True
+
+    @pytest.mark.parametrize("status", ["Done", "Waiting", "Running"])
+    def test_only_a_failed_simulation_takes_one(self, simulations, status):
+        """Done is a published result; Waiting and Running were re-queued
+        and belong to the attempt running them now."""
+        repo, coll = simulations
+        document = self._failed(status=status)
+
+        assert self._keep(repo, coll, document) is False
+        assert "late_result" not in document
+        assert document["log_cooja_id"] == ""
+
+    def test_not_onto_another_attempts_failure(self, simulations):
+        repo, coll = simulations
+        document = self._failed(attempt_id="attempt-B")
+
+        assert self._keep(repo, coll, document) is False
+        assert "late_result" not in document
+
+    def test_not_over_artifacts_already_attached(self, simulations):
+        repo, coll = simulations
+        attached = ObjectId()
+        document = self._failed(log_cooja_id=attached)
+
+        assert self._keep(repo, coll, document) is False
+        assert document["log_cooja_id"] == attached
+
+    def test_not_twice(self, simulations):
+        repo, coll = simulations
+        document = self._failed(log_cooja_id=None, late_result={"attempt_id": "x"})
+
+        assert self._keep(repo, coll, document) is False
+        assert document["late_result"] == {"attempt_id": "x"}
+
+    def test_a_repeat_does_not_inherit_it(self):
+        assert "late_result" in SimulationRepository._RETRY_DROPS
 
 
 class TestAPublishedResultIsFinal:

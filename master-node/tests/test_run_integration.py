@@ -29,7 +29,7 @@ from unittest.mock import MagicMock
 import pytest
 from bson import ObjectId
 
-from lib.detached import PGID_FILE, PID_FILE, STATUS_PREFIX
+from lib.detached import PGID_FILE, PID_FILE, RUN_ARTIFACTS, STATUS_PREFIX, RunState
 from lib.scheduler.runner import SimulationRunner
 from lib.transport.base import ExecResult, TransportError
 from pylib import statistics as _statistics
@@ -264,6 +264,10 @@ def wire(entry, monkeypatch, tmp_path):
         mongo.simulation_repo.mark_error.return_value = True
         mongo.simulation_repo.requeue.return_value = True
         mongo.simulation_repo.update.return_value = True
+        # Refused unless a test says otherwise: a refused publication is
+        # then a takeover, which takes no late result.
+        mongo.simulation_repo.keep_late_result.return_value = repo.pop(
+            "keep_late", False)
         mongo.resource_repo.mark_busy.return_value = repo.pop("mark_busy", True)
         mongo.resource_repo.is_held_by.return_value = True
         mongo.resource_repo.touch_reservation.return_value = repo.pop(
@@ -1111,3 +1115,253 @@ class TestTheRetryIsSettledLikeTheFirstCollection:
         # Ownership was lost and nothing was left running: the ordinary
         # release, guarded by the attempt, finds nothing of ours to give back.
         mongo.resource_repo.release.assert_called_once()
+
+
+# ── A result that comes back after its simulation was failed ────────────────
+
+class TestAResultAfterItsDecisionIsKept:
+    """The follower's half of the rule: a refused publication may be a decision.
+
+    An operator abandons a run whose host went silent, or the sweep expires its
+    attempt. Either one fails the simulation and revokes the attempt, so the
+    follower's publication is refused when the host comes back and the run
+    finishes. That result is kept on the failed simulation, unpublished, rather
+    than discarded — the same rule the health cycle applies to a held worker.
+    A takeover by another attempt is the other reason for a refusal, and
+    there nothing is kept: ``keep_late_result`` tells the two apart.
+    """
+
+    def test_an_abandoned_simulation_keeps_the_result_its_run_brought_back(self, wire):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        runner, mongo = wire(container, mark_done=False, keep_late=True)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        kept = mongo.simulation_repo.keep_late_result.call_args
+        assert kept.args == (SIM_OID, ATTEMPT)
+        assert kept.kwargs["log_id"] == "blob-sim_result.log"
+        assert kept.kwargs["csv_id"] == "blob-sim_result.csv"
+        assert kept.kwargs["partial_metrics"] == {"latency": 1.0}
+        assert kept.kwargs["late"]["collected_by"] == "runner"
+        assert kept.kwargs["late"]["exit_code"] == 0
+        # Kept: nothing discarded, nothing re-queued, no failure written.
+        mongo.fs_handler.delete_file.assert_not_called()
+        mongo.simulation_repo.requeue.assert_not_called()
+        mongo.simulation_repo.mark_error.assert_not_called()
+        # The bytes are stored, so the run's files go and the worker comes back.
+        assert set(RUN_ARTIFACTS) <= set(container.cleanups[-1])
+        mongo.resource_repo.release.assert_called_once()
+        mongo.resource_repo.quarantine.assert_not_called()
+
+    def test_an_unconfirmed_result_of_an_abandoned_simulation_is_kept_too(self, wire):
+        container = ScriptedContainer(
+            alive=False, exit_code=None, testlog="Starting Cooja\n")
+        runner, mongo = wire(container, keep_late=True)
+        mongo.simulation_repo.mark_error.return_value = False
+
+        runner.resume(sim(), HOST, RESOURCE, ATTEMPT, 4242)
+
+        kept = mongo.simulation_repo.keep_late_result.call_args
+        assert kept.kwargs["log_id"] == "blob-sim_result.log"
+        assert kept.kwargs["late"]["exit_code"] is None
+        mongo.fs_handler.delete_file.assert_not_called()
+        mongo.simulation_repo.requeue.assert_not_called()
+
+    def test_a_takeover_still_discards_the_result(self, wire):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        runner, mongo = wire(container, mark_done=False)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        mongo.simulation_repo.keep_late_result.assert_called_once()
+        deleted = {c.args[0] for c in mongo.fs_handler.delete_file.call_args_list}
+        assert deleted == {"blob-sim_result.log", "blob-sim_result.csv"}
+        mongo.simulation_repo.requeue.assert_called_once()
+
+    def test_a_failed_write_is_not_taken_for_a_kept_result(self, wire):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        runner, mongo = wire(container, mark_done=False)
+        mongo.simulation_repo.keep_late_result.side_effect = RuntimeError("down")
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        assert mongo.fs_handler.delete_file.call_count == 2
+        mongo.simulation_repo.requeue.assert_called_once()
+
+
+@pytest.fixture
+def late(entry, monkeypatch, tmp_path):
+    """``build_late_collector`` over a scripted container, with the edges replaced."""
+    monkeypatch.setattr(
+        entry, "SET", dataclasses.replace(entry.SET, local_log_dir=str(tmp_path)))
+    monkeypatch.setattr(
+        entry.cooja_files, "convert_cooja_log_to_csv",
+        lambda log_path, csv_path: Path(csv_path).write_text("node,time\n1,0\n"))
+    monkeypatch.setattr(
+        entry.statistics, "evaluate_config", lambda df, cfg, log, **_: {"latency": 1.0})
+    monkeypatch.setattr(entry.rpl_dodag, "analyze_dodag_full", lambda path: None)
+
+    def build(container: ScriptedContainer, *, status="Error", keep=True):
+        mongo = MagicMock()
+        mongo.simulation_repo.get.return_value = (
+            None if status is None else sim(status=status))
+        mongo.simulation_repo.keep_late_result.return_value = keep
+        mongo.fs_handler.upload_file.side_effect = (
+            lambda path, name: f"blob-{name}")
+        monkeypatch.setattr(entry, "build_transport", MagicMock(return_value=container))
+        return entry.build_late_collector(None, mongo), mongo
+
+    return build
+
+
+HELD = {
+    "kind": "termination_unknown", "attempt_id": ATTEMPT,
+    "simulation_id": SIM_OID, "remote_pid": 4242, "remote_dir": REMOTE_DIR,
+}
+
+
+def finished(**over) -> RunState:
+    base = dict(alive=False, finished=True, exit_code=0,
+                testlog_bytes=24, attempt=ATTEMPT)
+    base.update(over)
+    return RunState(**base)
+
+
+class TestTheLateCollector:
+    """The health cycle's half: a held worker's late result, collected and kept.
+
+    The run outlived the decision about it — its timeout was reached while the
+    host was silent, the stop could not be confirmed, the simulation was
+    failed and the worker held — and finished. Its testlog is brought back by
+    the same steps as any collection, the directory is asked again after the
+    download, and the result is kept on the failed simulation, never published.
+    """
+
+    def test_the_result_is_kept_on_the_failed_simulation(self, late):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        collect, mongo = late(container)
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is True
+
+        kept = mongo.simulation_repo.keep_late_result.call_args
+        assert kept.args == (SIM_OID, ATTEMPT)
+        assert kept.kwargs["log_id"] == "blob-sim_result.log"
+        assert kept.kwargs["csv_id"] == "blob-sim_result.csv"
+        assert kept.kwargs["partial_metrics"] == {"latency": 1.0}
+        assert kept.kwargs["late"]["collected_by"] == "health"
+        assert kept.kwargs["late"]["exit_code"] == 0
+        # Published by nothing: the simulation stays as it was failed.
+        mongo.simulation_repo.mark_done.assert_not_called()
+        mongo.simulation_repo.mark_error.assert_not_called()
+        # Asked again after the download, then cleared.
+        events = container.events
+        assert events.index("fetch COOJA.testlog") < max(
+            i for i, e in enumerate(events) if "wc -c < COOJA.testlog" in e)
+        assert set(RUN_ARTIFACTS) <= set(container.cleanups[-1])
+
+    def test_a_simulation_that_is_not_failed_takes_nothing(self, late):
+        """Re-queued or published since: the bytes are left for a person."""
+        container = ScriptedContainer(alive=False, exit_code=0)
+        collect, mongo = late(container, status="Done")
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+
+        assert container.opens == 0
+        mongo.simulation_repo.keep_late_result.assert_not_called()
+
+    def test_a_deleted_simulation_takes_nothing(self, late):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        collect, _ = late(container, status=None)
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+        assert container.opens == 0
+
+    def test_a_directory_taken_over_during_the_download_is_not_kept(self, late):
+        container = ScriptedContainer(
+            alive=False, exit_code=0, takeover="attempt-B", takeover_on="fetch")
+        collect, mongo = late(container)
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+
+        mongo.fs_handler.upload_file.assert_not_called()
+        mongo.simulation_repo.keep_late_result.assert_not_called()
+        assert container.cleanups == []
+
+    def test_a_refused_record_discards_what_was_stored(self, late):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        collect, mongo = late(container, keep=False)
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+
+        deleted = {c.args[0] for c in mongo.fs_handler.delete_file.call_args_list}
+        assert deleted == {"blob-sim_result.log", "blob-sim_result.csv"}
+        assert container.cleanups == [], "the only copy was cleared"
+
+    def test_a_failed_record_discards_what_was_stored(self, late):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        collect, mongo = late(container)
+        mongo.simulation_repo.keep_late_result.side_effect = RuntimeError("down")
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+
+        assert mongo.fs_handler.delete_file.call_count == 2
+        assert container.cleanups == []
+
+    def test_a_dropped_download_is_tried_again_next_cycle(self, late):
+        container = ScriptedContainer(alive=False, exit_code=0, fetch_failures=1)
+        collect, mongo = late(container)
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+
+        mongo.simulation_repo.keep_late_result.assert_not_called()
+        assert container.cleanups == []
+
+    def test_an_unreachable_container_keeps_nothing(self, late):
+        container = ScriptedContainer(alive=False, exit_code=0, fail_open_at=(1,))
+        collect, mongo = late(container)
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is False
+        mongo.simulation_repo.keep_late_result.assert_not_called()
+
+    def test_a_run_without_an_exit_code_is_kept_with_none(self, late):
+        container = ScriptedContainer(alive=False, exit_code=None)
+        collect, mongo = late(container)
+
+        assert collect(HOST, RESOURCE, HELD,
+                       finished(finished=False, exit_code=None)) is True
+        assert mongo.simulation_repo.keep_late_result.call_args.kwargs[
+            "late"]["exit_code"] is None
+
+    def test_a_result_already_kept_is_not_kept_twice(self, late):
+        """Kept by a pass whose cleanup or release did not happen. Keeping it
+        again would be refused, and the hold would never go."""
+        container = ScriptedContainer(alive=False, exit_code=0)
+        collect, mongo = late(container)
+        mongo.simulation_repo.get.return_value = sim(
+            status="Error", late_result={"attempt_id": ATTEMPT})
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is True
+
+        assert container.fetches == 0
+        mongo.simulation_repo.keep_late_result.assert_not_called()
+        assert set(RUN_ARTIFACTS) <= set(container.cleanups[-1])
+
+    def test_a_cleanup_that_fails_does_not_undo_a_kept_result(self, late):
+        class CleanupFails(ScriptedContainer):
+            def cleanup(self, names=None):
+                raise OSError("tunnel closed")
+
+        collect, mongo = late(CleanupFails(alive=False, exit_code=0))
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is True
+        mongo.fs_handler.delete_file.assert_not_called()
+
+    def test_a_session_that_fails_on_its_way_out_keeps_the_result(self, late):
+        class CloseFails(ScriptedContainer):
+            def close(self):
+                raise OSError("connection reset")
+
+        collect, mongo = late(CloseFails(alive=False, exit_code=0))
+
+        assert collect(HOST, RESOURCE, HELD, finished()) is True
+        mongo.fs_handler.delete_file.assert_not_called()

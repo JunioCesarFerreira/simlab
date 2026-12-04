@@ -34,6 +34,12 @@ log = logging.getLogger(__name__)
 PUBLISH_ATTEMPTS = 3
 PUBLISH_BACKOFF_SEC = 1.0
 
+#: What a result kept after its simulation was failed records about itself.
+LATE_RESULT_NOTE = (
+    "the run finished after this simulation had been failed; its testlog is "
+    "kept here and its metrics are not used"
+)
+
 # What an unfetched result is renamed to, so the next run on this worker does
 # not delete it. ``build_cleanup_command`` removes a fixed set of names plus
 # the inputs it was given, and this is in neither.
@@ -96,6 +102,9 @@ class RunReport:
     #: What a confirmed result lacks (metrics stored as NaN), for the
     #: ``system_message`` of the simulation published Done.
     note: str = ""
+    #: What ``run.exit`` said, or ``None`` when the run recorded nothing.
+    #: Carried for a result that came back late, whose record keeps it.
+    exit_code: Optional[int] = None
 
 
 class _PrepareFailed(Exception):
@@ -833,9 +842,16 @@ class SimulationRunner:
                 csv_id=getattr(report, "csv_id", None),
             )
         if not published:
-            # The result is sound but it is not ours to publish any more. The
-            # blobs are already in GridFS, so they are removed rather than
-            # left with nothing referencing them.
+            # The result is sound but it is not ours to publish any more.
+            # When that is because the simulation was failed without waiting
+            # for it — abandoned through the API, or its attempt expired — the
+            # result is kept on it, unpublished, like any result that comes
+            # back after its decision.
+            if self._keep_late(sim_oid, attempt_id, report):
+                return
+            # Taken over by another attempt. The blobs are already in GridFS,
+            # so they are removed rather than left with nothing referencing
+            # them.
             self._discard_artifacts(report)
             raise LostOwnership(
                 "the simulation was taken over while it was running")
@@ -924,10 +940,55 @@ class SimulationRunner:
                 csv_id=getattr(report, "csv_id", None),
             )
         if not recorded:
+            if self._keep_late(sim_oid, attempt_id, report):
+                return
             self._discard_artifacts(report)
             raise LostOwnership(
                 "the simulation was taken over while it was running")
         self._close_generation_safely(sim.get("generation_id"), sim_oid)
+
+    def _keep_late(self, sim_oid: ObjectId, attempt_id: str, report: Any) -> bool:
+        """Keep a result its simulation was failed without; whether it was kept.
+
+        Reached when the publish was refused. Two very different things
+        refuse it: another attempt took the simulation over — then the result
+        is not this simulation's to keep anywhere — or the simulation was
+        decided while this run was still going: abandoned by an operator
+        (``PATCH …/status``), or expired by the stale-reservation sweep. Both
+        revoke the attempt and leave the simulation ``Error``.
+
+        The repository tells the two apart in one conditional write
+        (``keep_late_result``): ``Error``, the attempt revoked or still this
+        one, nothing attached yet. Kept like an unconfirmed result — the
+        testlog and the CSV attached, the metrics under ``partial_metrics`` —
+        and never published: the replica is repeated by the engine, and
+        publishing would count its seed twice.
+
+        The same rule the health cycle applies to a held worker's late result
+        (``build_late_collector``): a result that comes back after its
+        decision is kept, and the decision stands.
+        """
+        try:
+            kept = self._mongo.simulation_repo.keep_late_result(
+                sim_oid, attempt_id,
+                log_id=getattr(report, "log_id", None),
+                csv_id=getattr(report, "csv_id", None),
+                partial_metrics=getattr(report, "metrics", None) or {},
+                late={
+                    "collected_by": "runner",
+                    "exit_code": getattr(report, "exit_code", None),
+                    "note": LATE_RESULT_NOTE,
+                },
+            )
+        except Exception:
+            log.exception(
+                "Could not keep the late result of %s; it is discarded", sim_oid)
+            return False
+        if kept:
+            log.warning(
+                "Simulation %s had been failed while its run was going; the "
+                "result came back and is kept on it, not published", sim_oid)
+        return bool(kept)
 
     def _close_generation_safely(
         self, generation_id: Any, sim_oid: ObjectId

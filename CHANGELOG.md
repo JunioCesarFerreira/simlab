@@ -7,6 +7,42 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] — A result is its own attempt's, and a status is the services'
 
+### Changed
+
+- **A result that comes back after its decision is kept, never published.**
+  A run whose timeout was reached while its host was silent could not be
+  stopped, so its simulation was failed and its worker held; when the run
+  finished anyway, its testlog kept the worker held until a person cleared
+  it, and nothing collected it. The health cycle now collects it, when the
+  run directory names the held attempt, by the same steps as any collection.
+  It attaches it to the `Error` simulation — testlog, CSV, metrics in
+  `partial_metrics` and a `late_result` record — and clears the hold. A
+  follower whose publication is refused because the simulation was
+  abandoned, or its attempt expired, keeps its result the same way instead of
+  discarding it. A takeover by another attempt still discards. The write is
+  `SimulationRepository.keep_late_result`. It is conditional on `Error`, on a
+  failure that is this attempt's or was revoked, and on nothing being
+  attached yet. The simulation routes return `late_result`, and the GUI shows
+  it on the simulation. The collection half of `run_cooja_simulation` is now
+  `_collect_result`, shared by both.
+- **Running an experiment again archives the run that finished.** Put back to
+  `Waiting` from `Done`, `Error` or `Cancelled`, an experiment continues from
+  its last generation. Its `start_time` used to be rewritten, while the first
+  run's firmware snapshot and runtime metrics were kept and read as the new
+  run's. The move (`ExperimentRepository.run_again`) now appends the finished
+  run to `runs`, in the same conditional write: its window, status, message,
+  `resumed_at`, firmware snapshot and runtime metrics, numbered from 1. It
+  also clears those fields, so the next run captures and collects its own. A
+  capture or a collection still in flight completes into the run it was
+  claimed for: claims carry a `claim_id`, and a collection claims a window, on
+  the current run or on the archived one that has it. The delete cascade
+  removes every run's artifacts. `GET /experiments/{id}` returns `runs`; the
+  firmware routes, the firmware ZIP and the runtime-metrics series take
+  `?run=K`; the GUI shows an **Earlier runs** card.
+- **`PATCH /generations/{id}/status` is removed.** It already refused every
+  status, and no client — the GUI, `pareto-analysis`, `util`, the
+  `debug/requests` examples — called it.
+
 ### Fixed
 
 - **A result is collected only from a run directory that names its attempt.**
@@ -39,10 +75,10 @@ This project follows [Semantic Versioning](https://semver.org/).
   `PATCH /generations/{id}/status` wrote any status from any status. A
   simulation now accepts only `Error` from `Running` — abandoning a run whose
   host is gone for good. That write also revokes the attempt and closes the
-  generation if it can. A generation accepts nothing. The rules of the three
-  routes live in `rest-api/api/status_rules.py`: 400 for an invalid id (the
-  generation route answered 500), 422 for a service's status, 409 for a move
-  not allowed from the current status, and a conditional write.
+  generation if it can. The generation route is gone (see *Changed*). The
+  rules of the remaining routes live in `rest-api/api/status_rules.py`: 400
+  for an invalid id, 422 for a service's status, 409 for a move not allowed
+  from the current status, and a conditional write.
   `SimulationRepository.update_status`, the unconditional `$set` behind the
   simulation route, is replaced by `abandon()`.
 - **An outcome met by the collection retry escaped its handlers.** The retry
@@ -75,15 +111,16 @@ This project follows [Semantic Versioning](https://semver.org/).
   nothing marks a remote run failed while its host is silent. That holds for
   the reconciliation after a restart, not for a master-node that stayed up:
   its runner keeps counting `SIM_TIMEOUT_SEC` while disconnected, fails the
-  run and holds the worker, and the hold is not cleared while the testlog is
-  there. A local run that left no testlog carries the recovery message, not
+  run and holds the worker until its late result is kept (see *Changed*).
+  A local run that left no testlog carries the recovery message, not
   the unconfirmed-result one. A host gone for good is now abandoned through
   the simulation status route.
 - **Runtime metrics** (`docs/markdown/RUNTIME_METRICS.md`): the series are
   selected by time window and labels, so overlapping experiments count each
-  other's load; `Cancelled` is not collected automatically; a re-run keeps the
-  first run's block.
-- **Firmware traceability**: a re-run keeps the snapshot of its first start.
+  other's load; `Cancelled` is not collected automatically. Each run now has
+  its own block (see *Changed*).
+- **Firmware traceability**: each run now has its own snapshot (see
+  *Changed*).
 
 ### Added
 

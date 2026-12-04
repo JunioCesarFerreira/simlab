@@ -16,6 +16,12 @@ result is worth is not a decision to automate quietly. This tool is the other
 half of that contract — the procedure that makes the retention resolvable
 rather than permanent.
 
+A worker held for ``termination_unknown`` is different, and mostly resolves
+itself: when the run that could not be stopped finishes and its directory
+names the held attempt, the health cycle keeps its testlog as the failed
+simulation's late result and clears the hold. What reaches this tool from
+there is a directory that names no attempt, or another one.
+
 What it does
 ------------
 ``list``    shows the simulations carrying an ``unfetched_result``, and the

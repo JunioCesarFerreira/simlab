@@ -13,12 +13,16 @@ old, unconditional routes allowed each of these:
 * a generation set to ``Done`` makes the engine evolve from whatever results
   exist at that moment.
 
-So each document has a table of the moves a client may make, and everything
-else is refused: **422** for a status that is a service's to set, **409** for
-a move the table does not allow from where the document is. The write is
-conditional on the status it starts from, so a status that changes between
-the request and the write is never overwritten. Asking for the status a
-document already has is a no-op.
+So experiments and simulations each have a table of the moves a client may
+make, and everything else is refused: **422** for a status that is a
+service's to set, **409** for a move the table does not allow from where the
+document is. The write is conditional on the status it starts from, so a
+status that changes between the request and the write is never overwritten.
+Asking for the status a document already has is a no-op.
+
+Generations have no status route at all. A generation's status is decided
+from its simulations, by the master-node and the engine, and there is no
+status a client could safely set on one.
 
 The diagrams of every transition, with who makes it, are in
 ``docs/markdown/STATUS_LIFECYCLE.md``.
@@ -52,11 +56,6 @@ EXPERIMENT_STATUS_FROM: dict[str, tuple[str, ...]] = {
 SIMULATION_STATUS_FROM: dict[str, tuple[str, ...]] = {
     _ERROR: (_RUNNING,),
 }
-
-#: None. A generation's status is decided from its simulations, by the
-#: master-node and the engine; nothing a client could set is safe.
-GENERATION_STATUS_FROM: dict[str, tuple[str, ...]] = {}
-
 
 def require_created_waiting(status: Optional[str], what: str) -> None:
     """A document is created ``Waiting``, or **422**.

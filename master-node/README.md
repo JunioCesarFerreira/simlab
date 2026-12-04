@@ -51,7 +51,7 @@ parallel.
 |---|---|
 | **dispatcher** (1 thread) | Serialised placement. One decision at a time, which is what makes the load balance correct. |
 | **runner** (1 thread per run) | Executes one simulation on one reserved container and gives it back — or takes it out of the pool when it cannot say the run is over. |
-| **health monitor** (1 thread) | Measures hosts and workers, frees reservations that never started, reconciles runs nobody is following, re-closes generations left open, and resolves workers held for something unresolved. |
+| **health monitor** (1 thread) | Measures hosts and workers, frees reservations that never started, reconciles runs nobody is following, re-closes generations left open, and resolves workers held for something unresolved — keeping the late result a held worker's run left behind. |
 | **lease** (1 thread per preparation) | Renews the reservation of a simulation whose inputs are still being assembled and sent. |
 | **watchers** (3 threads) | Change streams on simulations, resources and hosts. |
 
@@ -360,7 +360,7 @@ stateDiagram-v2
     running --> failed : the run produced nothing
     lost --> [*] : returns to the queue, if still owned
     expired --> [*] : the simulation is marked Error
-    unknown --> [*] : worker held until the container is confirmed clear
+    unknown --> [*] : worker held until the container is clear, or its late result kept
     done --> [*]
     failed --> [*]
     pending_collection --> [*] : artifacts kept, location recorded
@@ -370,7 +370,10 @@ Two of these states exist because of what review reproduced:
 
 * **`unknown`** — a run that may still be executing. The worker is taken out of
   the pool by one write that both disables it and lets go of the attempt. It
-  used to be two writes, and when the first failed the second still ran.
+  used to be two writes, and when the first failed the second still ran. If
+  the run finishes later, its testlog is that attempt's late result: kept on
+  the simulation, which stays `Error`, and then the worker comes back (see
+  *How the hold outlives this process*).
 * **`pending_collection`** — a finished run whose result could not be collected
   twice. The simulation is marked `Error` and `simulation.unfetched_result`
   records the worker, directory and pid. If the testlog could be copied to a
@@ -407,9 +410,26 @@ Still running, still holding bytes, or unreachable — it stays held. A
 `collection_pending` hold also waits for the simulation's `unfetched_result`,
 if there is one, to be published or discarded.
 
-One exception to "nothing behind": a testlog whose **simulation was deleted**
-cannot be collected by anything, so it does not keep the worker held. Clearing
-a hold re-enables the worker, and the next check measures it.
+Two exceptions to "nothing behind", both about whose the bytes are:
+
+- a testlog whose **simulation was deleted** cannot be collected by anything,
+  so it does not keep the worker held;
+- a testlog left by the **held attempt's own run**, on a `termination_unknown`
+  hold, is that attempt's *late result*. The run outlived the decision about
+  it — most often its timeout, reached while the host was silent, with a stop
+  that could not be confirmed — and finished anyway. When the run directory
+  names that attempt (`run.attempt`), the testlog is collected by the same
+  steps as any result (`_collect_result`, including the check after the
+  download), kept on the failed simulation
+  (`SimulationRepository.keep_late_result`), and the run's files are cleared;
+  then the hold goes. The result is never published: the simulation stays
+  `Error`, its metrics go to `partial_metrics`, and `late_result` records the
+  attempt and the exit code. A directory that names nobody (a run from before
+  the tag) or another attempt keeps the hold, as does a simulation that no
+  longer takes the result (re-queued, published, or already carrying
+  artifacts).
+
+Clearing a hold re-enables the worker, and the next check measures it.
 
 That pass is what lets the quarantine be strict. A worker leaves the pool
 whenever something about it is unaccounted for, and most of those causes are
@@ -555,6 +575,15 @@ than the code:
   was handed to another process neither reads as alive nor receives a signal.
 * Losing contact is never treated as a failed run by itself; `SIM_TIMEOUT_SEC`
   keeps counting while disconnected.
+* **A result that comes back after its decision is kept, never published.** A
+  run failed by its timeout while its host was silent, abandoned through the
+  API, or expired by the sweep may still finish. Its result is collected —
+  by its follower when the publication is refused, or by the health cycle from
+  the held worker when the run directory names that attempt — and attached to
+  the `Error` simulation as `late_result`, with its metrics in
+  `partial_metrics`. The replica is repeated as a new document; the late one
+  never enters the objectives. A taken-over simulation (another attempt owns
+  it) takes nothing: its result is discarded as before.
 * There is **no** end-to-end *exactly once*. At most one publication per
   attempt and at most one blob per artefact per attempt; a crash between the
   GridFS upload and the state write leaves blobs nothing references.
@@ -746,9 +775,12 @@ docker exec master_node python /tmp/recover_result.py list
   not be confirmed, which all say the same thing about the remote JVM, or a
   run directory that names another attempt. Cleared
   by `resolve_held_workers()` as soon as the container answers with nothing
-  alive and nothing left behind, usually within one health cycle. A hold that
-  persists therefore means the container is still unreachable, still running
-  something, or still holding bytes — and the resolver logs which.
+  alive and nothing left behind, usually within one health cycle — or, when
+  what is left behind is the late result of the held attempt's run, once that
+  result is kept on its simulation. A hold that persists therefore means the
+  container is still unreachable, still running something, or still holding
+  bytes that are not the held attempt's (no `run.attempt`, or another one's) —
+  and the resolver logs which.
 - **`collection_pending`** — a result was produced and could neither be brought
   back nor copied aside, or could not be recorded. The health cycle does not
   clear it while the testlog is on the container or the recorded result is
@@ -881,10 +913,12 @@ guarantee*). An outage that outlasts what is left of a run's timeout ends it as
 `the simulation exceeded SIM_TIMEOUT_SEC and could not be stopped`: the
 simulation is marked `Error` and its worker is held (`termination_unknown`).
 When the host answers again, a run that finished meanwhile has left its testlog
-behind, so the hold is **not** cleared by the health cycle; that result is not
-collected, and the replica is repeated like any other failure. Clear the hold
-with `util/recover_result.py release <worker>` once you have decided the bytes
-are not needed.
+behind. The health cycle collects it as that simulation's **late result** — kept
+on the `Error` simulation with its metrics unused, never published — and then
+clears the hold; the replica is repeated like any other failure. A run still
+going keeps the worker held until it ends. Only a directory that names no
+attempt (a run launched before `run.attempt` existed) is left for
+`util/recover_result.py release <worker>`.
 
 Once the generation closes, the engine repeats the missing replicas
 (`replica_policy: repeat`, once per generation by default) and only then
@@ -900,16 +934,19 @@ What to do:
 2. Wait. The summary line names each host, how many runs wait on it and for
    how long. Collection happens within a health cycle of the host answering.
 3. **Do not abandon those simulations while their host may come back.** That
-   is the one intervention that loses results that exist. If the host is gone
-   for good, abandon each one with
+   is the one intervention that turns a result that exists into one that is
+   not used: it is kept when it comes back, but never published, and the
+   replica is run again. If the host is gone for good, abandon each one with
    `PATCH /api/v1/simulations/{id}/status?new_status=Error`, and say so in the
    experiment's notes. The route accepts only a `Running` simulation. It
-   revokes the attempt, so a result that turns up later is not published over
-   the decision, and it closes the generation if nothing else in it is active.
+   revokes the attempt, so a result that turns up later is kept as
+   `late_result` instead of being published over the decision, and it closes
+   the generation if nothing else in it is active.
    See [Status lifecycle](../docs/markdown/STATUS_LIFECYCLE.md#simulation).
 4. Check `util/recover_result.py list` afterwards: a collection that failed
-   twice is preserved there rather than lost, and the workers held after a
-   timeout are listed there too.
+   twice is preserved there rather than lost, and the workers still held after
+   a timeout — a run still going, or a directory that names no attempt — are
+   listed there too.
 
 ### The master-node cannot resolve host names
 

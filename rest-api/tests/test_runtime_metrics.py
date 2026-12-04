@@ -260,3 +260,73 @@ class TestManualCollect:
         )
 
         assert resp.status_code == 400
+
+
+# ── earlier runs (`runs`) ───────────────────────────────────────────────────
+class TestEarlierRuns:
+    """Running an experiment again archives the run that finished in ``runs``.
+
+    Its telemetry is the archived run's own, read by number: 1 is the first
+    run, and the current one is ``len(runs) + 1``.
+    """
+
+    def _rerun_doc(self):
+        doc, data = _experiment_with_metrics()
+        archived = {
+            "number": 1, "status": "Done", "system_message": "first",
+            "start_time": _STARTED, "end_time": _FINISHED,
+            "archived_at": _FINISHED,
+            "runtime_metrics": {**doc.pop("runtime_metrics"), "claim_id": "c1"},
+        }
+        doc["runs"] = [archived]
+        doc["status"] = "Running"
+        return doc, data
+
+    def test_the_experiment_carries_its_earlier_runs(self, client, mock_factory):
+        doc, _ = self._rerun_doc()
+        mock_factory.experiment_repo.get.return_value = doc
+
+        body = client.get(f"{BASE}/{EXP_ID}").json()
+
+        assert body["runtime_metrics"] is None, "the current run has its own"
+        (run,) = body["runs"]
+        assert run["number"] == 1
+        assert run["status"] == "Done"
+        assert run["system_message"] == "first"
+        assert run["runtime_metrics"]["artifact"]["file_id"] == FILE_ID
+        # exposed like the current block: no internals
+        assert "claim_id" not in run["runtime_metrics"]
+        assert "collection" not in run["runtime_metrics"]
+
+    def test_an_experiment_never_run_again_has_none(self, client, mock_factory):
+        mock_factory.experiment_repo.get.return_value = sample_experiment()
+
+        assert client.get(f"{BASE}/{EXP_ID}").json()["runs"] == []
+
+    def test_an_earlier_runs_series_is_read_by_number(self, client, mock_factory):
+        doc, data = self._rerun_doc()
+        mock_factory.experiment_repo.get.return_value = doc
+        mock_factory.fs_handler.read_file_content.return_value = data
+
+        resp = client.get(f"{BASE}/{EXP_ID}/runtime-metrics", params={"run": 1})
+
+        assert resp.status_code == 200
+        assert resp.json()["total_samples"] == 8
+
+    def test_the_current_run_by_number_is_the_current_block(self, client, mock_factory):
+        doc, _ = self._rerun_doc()
+        mock_factory.experiment_repo.get.return_value = doc
+
+        resp = client.get(f"{BASE}/{EXP_ID}/runtime-metrics", params={"run": 2})
+
+        assert resp.status_code == 404
+        assert "not available" in resp.json()["detail"]
+
+    def test_a_run_that_does_not_exist_is_404(self, client, mock_factory):
+        doc, _ = self._rerun_doc()
+        mock_factory.experiment_repo.get.return_value = doc
+
+        resp = client.get(f"{BASE}/{EXP_ID}/runtime-metrics", params={"run": 3})
+
+        assert resp.status_code == 404
+        assert "no run 3" in resp.json()["detail"]

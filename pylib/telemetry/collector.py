@@ -1,8 +1,10 @@
 """Collection pipeline: Prometheus → normalized samples → summary + artifact.
 
 ``collect_and_store`` is the single entry point used by the watcher. It is
-idempotent per experiment: the first caller claims the ``runtime_metrics``
-block (status "collecting"); concurrent or repeated invocations are no-ops.
+idempotent per run: the first caller claims the ``runtime_metrics`` block of
+the run whose window it collects (status "collecting"); concurrent or repeated
+invocations are no-ops. Every write goes where that claim is — the current
+run, or the archived one in ``runs`` if the experiment was run again meanwhile.
 """
 import hashlib
 import logging
@@ -147,6 +149,7 @@ def collect_and_store(
     specs: list[MetricSpec] | None = None,
     container_filter: str | None = None,
     force: bool = False,
+    retry: bool = False,
 ) -> str:
     """Collect telemetry for one finished experiment and persist it.
 
@@ -162,6 +165,11 @@ def collect_and_store(
     ``force=True`` performs a manual (re)collection: it overwrites any existing
     block instead of claiming it, so an operator can retry a failed/empty run —
     optionally over a corrected ``[started_at, finished_at]`` window.
+
+    ``retry=True`` is the sweep's second pass at an ``unavailable`` or
+    ``failed`` block: claimed like a first collection — by window, so it can
+    only land on the run that window belongs to — but over a retryable block
+    instead of a missing one.
     """
     prometheus_url = prometheus_url or default_prometheus_url()
     step = step or os.getenv("TELEMETRY_QUERY_STEP", "15s")
@@ -174,16 +182,20 @@ def collect_and_store(
 
     if force:
         # Manual retry: take ownership by overwriting whatever block exists.
-        mongo.experiment_repo.set_runtime_metrics(experiment_id, {
-            "status": STATUS_COLLECTING,
-            "started_at": started_at,
-            "finished_at": finished_at,
-        })
-    elif not mongo.experiment_repo.claim_runtime_metrics_collection(
-        experiment_id, started_at, finished_at
-    ):
-        logger.info("[telemetry] runtime metrics already handled for %s", experiment_id)
-        return "skipped"
+        claim_id = mongo.experiment_repo.force_runtime_metrics_claim(
+            experiment_id, started_at, finished_at)
+    else:
+        claim_id = mongo.experiment_repo.claim_runtime_metrics_collection(
+            experiment_id, started_at, finished_at, retry=retry)
+        if not claim_id:
+            logger.info("[telemetry] runtime metrics already handled for %s", experiment_id)
+            return "skipped"
+
+    def store(block: dict) -> None:
+        # Where the claim is: if the experiment was run again while this
+        # collected, the window — and this block — belong to the archived run.
+        mongo.experiment_repo.set_runtime_metrics(
+            experiment_id, block, claim_id=claim_id)
 
     base = {
         "status": STATUS_COLLECTING,
@@ -205,7 +217,7 @@ def collect_and_store(
         block = {**base, "status": STATUS_UNAVAILABLE,
                  "collection_finished_at": utc_now(),
                  "error": f"Prometheus unreachable at {prometheus_url}"}
-        mongo.experiment_repo.set_runtime_metrics(experiment_id, block)
+        store(block)
         logger.warning(
             "[telemetry] Prometheus unreachable at %s — marked runtime metrics "
             "'unavailable' for experiment %s (start the monitoring stack, set "
@@ -222,7 +234,7 @@ def collect_and_store(
         if not samples:
             block = {**base, "status": STATUS_NO_DATA,
                      "collection_finished_at": utc_now(), "summary": summary}
-            mongo.experiment_repo.set_runtime_metrics(experiment_id, block)
+            store(block)
             logger.warning(
                 "[telemetry] no Prometheus samples for experiment %s over [%s, %s] "
                 "with filter {%s} — check that cAdvisor is up and the SimLab "
@@ -251,7 +263,7 @@ def collect_and_store(
             },
             "summary": summary,
         }
-        mongo.experiment_repo.set_runtime_metrics(experiment_id, block)
+        store(block)
         logger.info(
             "[telemetry] stored %d samples (%d bytes, %s) for experiment %s",
             len(samples), len(payload.data), payload.filename, experiment_id,
@@ -259,7 +271,7 @@ def collect_and_store(
         return STATUS_COMPLETED
     except Exception as e:
         logger.exception("[telemetry] collection failed for experiment %s", experiment_id)
-        mongo.experiment_repo.set_runtime_metrics(experiment_id, {
+        store({
             **base,
             "status": STATUS_FAILED,
             "collection_finished_at": utc_now(),

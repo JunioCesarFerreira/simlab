@@ -1366,6 +1366,124 @@ class TestResolvingHeldWorkers:
         assert monitor.resolve_held_workers() == ["cooja1"]
 
 
+class TestALateResultOnAHeldWorker:
+    """The bytes a held worker kept may be its own attempt's late result.
+
+    A ``termination_unknown`` hold is made when a run had to be stopped and the
+    stop was not confirmed — its timeout, reached while the host was silent,
+    is the usual one — and the simulation is failed with it. The run, being
+    detached, may finish anyway. Its testlog used to keep the worker held until
+    a person decided about it; now, when the run directory still names the
+    held attempt, it is collected, kept on the failed simulation, and the hold
+    goes.
+    """
+
+    def _monitor(self, state, *, kind="termination_unknown", kept=True,
+                 simulation_exists=True):
+        doc = resource(name="cooja1", status="disabled", enabled=False)
+        doc["held_for"] = {
+            "kind": kind, "attempt_id": "A", "simulation_id": SIM_ID,
+            "remote_pid": 4242, "remote_dir": "/opt/cooja",
+        }
+        mongo = fake_mongo()
+        mongo.resource_repo.find_held.return_value = [doc]
+        mongo.resource_repo.clear_held_for.return_value = True
+        mongo.simulation_repo.get.return_value = (
+            {"_id": SIM_ID, "status": "Error"} if simulation_exists else None)
+        calls: list = []
+
+        def collect(host, res, record, seen):
+            calls.append((res["name"], record["attempt_id"], seen))
+            if isinstance(kept, Exception):
+                raise kept
+            return kept
+
+        monitor = build_monitor(
+            mongo, inspect_run=lambda h, r, p: state, collect_late=collect)
+        return monitor, mongo, calls
+
+    @staticmethod
+    def _left(**over) -> RunState:
+        base = dict(alive=False, finished=True, exit_code=0,
+                    testlog_bytes=10_679_963, attempt="A")
+        base.update(over)
+        return RunState(**base)
+
+    def test_its_late_result_is_kept_and_the_hold_goes(self):
+        state = self._left()
+        monitor, mongo, calls = self._monitor(state)
+
+        assert monitor.resolve_held_workers() == ["cooja1"]
+
+        assert calls == [("cooja1", "A", state)]
+        mongo.resource_repo.clear_held_for.assert_called_once()
+        assert mongo.resource_repo.clear_held_for.call_args.kwargs == {
+            "expect_attempt_id": "A"}
+
+    def test_a_result_that_was_not_kept_keeps_the_hold(self):
+        monitor, mongo, calls = self._monitor(self._left(), kept=False)
+
+        assert monitor.resolve_held_workers() == []
+        assert len(calls) == 1
+        mongo.resource_repo.clear_held_for.assert_not_called()
+
+    def test_a_collector_that_raises_keeps_the_hold(self):
+        monitor, mongo, _ = self._monitor(
+            self._left(), kept=RuntimeError("tunnel closed"))
+
+        assert monitor.resolve_held_workers() == []
+        mongo.resource_repo.clear_held_for.assert_not_called()
+
+    def test_a_directory_that_names_nobody_is_not_collected(self):
+        """Written before the tag existed: whose testlog it is cannot be said."""
+        monitor, mongo, calls = self._monitor(self._left(attempt=None))
+
+        assert monitor.resolve_held_workers() == []
+        assert calls == []
+        mongo.resource_repo.clear_held_for.assert_not_called()
+
+    def test_another_attempts_testlog_is_not_collected(self):
+        monitor, mongo, calls = self._monitor(self._left(attempt="B"))
+
+        assert monitor.resolve_held_workers() == []
+        assert calls == []
+        mongo.resource_repo.clear_held_for.assert_not_called()
+
+    def test_a_pending_collection_is_left_to_a_person(self):
+        """Its result was never decided against; what it is worth is a
+        person's call (``util/recover_result.py``)."""
+        monitor, mongo, calls = self._monitor(
+            self._left(), kind="collection_pending")
+
+        assert monitor.resolve_held_workers() == []
+        assert calls == []
+
+    def test_a_live_run_is_left_to_finish(self):
+        monitor, mongo, calls = self._monitor(self._left(alive=True))
+
+        assert monitor.resolve_held_workers() == []
+        assert calls == []
+
+    def test_a_deleted_simulation_needs_no_collection(self):
+        monitor, mongo, calls = self._monitor(
+            self._left(), simulation_exists=False)
+
+        assert monitor.resolve_held_workers() == ["cooja1"]
+        assert calls == []
+
+    def test_without_a_collector_the_bytes_still_hold_it(self):
+        doc = resource(name="cooja1", status="disabled", enabled=False)
+        doc["held_for"] = {"kind": "termination_unknown", "attempt_id": "A",
+                           "simulation_id": SIM_ID, "remote_pid": 4242}
+        mongo = fake_mongo()
+        mongo.resource_repo.find_held.return_value = [doc]
+        mongo.simulation_repo.get.return_value = {"_id": SIM_ID, "status": "Error"}
+        monitor = build_monitor(mongo, inspect_run=lambda h, r, p: self._left())
+
+        assert monitor.resolve_held_workers() == []
+        mongo.resource_repo.clear_held_for.assert_not_called()
+
+
 # ── The master-node's own DNS ────────────────────────────────────────────────
 
 import socket  # noqa: E402 - grouped with the tests that need it
