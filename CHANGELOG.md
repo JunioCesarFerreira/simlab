@@ -39,9 +39,10 @@ This project follows [Semantic Versioning](https://semver.org/).
   removes every run's artifacts. `GET /experiments/{id}` returns `runs`; the
   firmware routes, the firmware ZIP and the runtime-metrics series take
   `?run=K`; the GUI shows an **Earlier runs** card.
-- **`PATCH /generations/{id}/status` is removed.** It already refused every
-  status, and no client — the GUI, `pareto-analysis`, `util`, the
-  `debug/requests` examples — called it.
+- **`PATCH /generations/{id}/status` is removed.** A generation's status is
+  decided from its simulations, so no status is a client's to set there, and
+  no client — the GUI, `pareto-analysis`, `util`, the `debug/requests`
+  examples — called it.
 
 ### Fixed
 

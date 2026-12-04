@@ -205,6 +205,15 @@ class TestRunAgainArchivesTheRun:
             "system_message", "start_time", "end_time", "resumed_at",
             "firmware_snapshot", "runtime_metrics"}
 
+    def test_the_model_describes_what_is_archived(self):
+        # The model is what a reader of the document goes by: a field added to
+        # RUN_FIELDS (provenance is planned to be one) must appear there too.
+        from pylib.db.models.experiment import Experiment, ExperimentRun
+
+        assert set(ExperimentRun.__annotations__) == (
+            set(ExperimentRepository.RUN_FIELDS) | {"number", "archived_at"})
+        assert "runs" in Experiment.__annotations__
+
 
 class TestTheCollectionClaimsItsWindow:
     def test_the_current_execution_is_claimed_only_for_its_own_window(self):

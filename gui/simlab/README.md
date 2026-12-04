@@ -93,7 +93,7 @@ src/
 │   ├── charts/          # The experiment and comparison charts
 │   ├── common/          # Dialogs, badges, resizable chart card
 │   ├── detail/          # Individual panel, generation rows, DODAG, firmware,
-│   │                    # runtime metrics, work distribution
+│   │                    # runtime metrics, earlier runs, work distribution
 │   ├── experiments/     # Experiment cards and filters
 │   ├── infra/           # Host cards, worker table, occupancy, machines, topology, forms
 │   ├── layout/          # Sidebar navigation, theme toggle
@@ -215,6 +215,9 @@ runs. It shows:
   objectives, topology image, and simulations list.
 - **Firmware** — the copy of the firmware the run used
   ([FIRMWARE_TRACEABILITY.md](../../docs/markdown/FIRMWARE_TRACEABILITY.md)).
+- **Earlier runs** — only for an experiment that was run again: each earlier
+  run's status, window and message, with its own Firmware and Runtime Metrics
+  sections, read-only. The sections above describe the current run.
 - **Work distribution** — how the simulations spread over hosts and containers.
 
 The four chart cards are **drag-resizable** (grab the bottom edge). Their

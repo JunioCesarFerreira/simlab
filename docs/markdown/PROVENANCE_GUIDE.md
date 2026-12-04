@@ -90,6 +90,12 @@ Add `provenance` to `pylib/db/models/experiment.py`, to the REST DTO and mapper
 (`rest-api/api/domain/experiment.py`, `rest-api/api/mappers/experiment.py`: the mapper
 drops unknown fields), and show it next to the firmware snapshot in the GUI.
 
+The block describes one run, like the firmware snapshot: an experiment run again
+continues under whatever code is deployed then. Add `provenance` to
+`ExperimentRepository.RUN_FIELDS` (and to `ExperimentRun` in the model and the
+DTO), so that running the experiment again archives it in `runs` with the rest of
+the run instead of the next run overwriting it.
+
 ## 3. Record the worker side per simulation
 
 The engine's commit does not say which master-node or which Cooja image ran a
@@ -163,9 +169,12 @@ release (`mongosh` or a short pymongo script):
 db.experiments.find(
   { _id: { $in: CAMPAIGN_IDS } },
   { name: 1, "provenance.engine.git_sha": 1, "provenance.engine.git_dirty": 1,
-    "firmware_snapshot.status": 1 }
+    "firmware_snapshot.status": 1,
+    "runs.number": 1, "runs.provenance.engine.git_sha": 1,
+    "runs.firmware_snapshot.status": 1 }
 )
-// every row: git_sha == <tag sha>, git_dirty == "false", firmware captured
+// every row: git_sha == <tag sha>, git_dirty == "false", firmware captured;
+// an experiment that was run again: every entry of `runs` as well
 db.simulations.distinct("runtime.worker_image_id", { experiment_id: { $in: CAMPAIGN_IDS } })
 // exactly one ID
 ```

@@ -137,7 +137,7 @@ sequenceDiagram
 - **Processamento distribuído:** simulações paralelas em uma ou várias máquinas.
 - **Coordenação orientada a eventos:** Change Streams do MongoDB, com verificações periódicas para eventos perdidos.
 - **Automação:** execução de ponta a ponta, da evolução à coleta dos resultados.
-- **Evidência junto do resultado:** completude das réplicas, cópia do firmware por experimento e host/container de cada simulação.
+- **Evidência junto do resultado:** completude das réplicas, cópia do firmware de cada execução do experimento e host/container de cada simulação.
 - **Benchmarks sem Cooja:** DTLZ2, ZDT1 e SCH1, avaliados pelo mo-engine (pelo master-node num batch).
 - **Medição da infraestrutura:** benchmark pela Lei Universal de Escalabilidade e telemetria de CPU/memória por experimento.
 

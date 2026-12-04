@@ -778,9 +778,10 @@ docker exec master_node python /tmp/recover_result.py list
   alive and nothing left behind, usually within one health cycle — or, when
   what is left behind is the late result of the held attempt's run, once that
   result is kept on its simulation. A hold that persists therefore means the
-  container is still unreachable, still running something, or still holding
-  bytes that are not the held attempt's (no `run.attempt`, or another one's) —
-  and the resolver logs which.
+  container is still unreachable, still running something, still holding
+  bytes that are not the held attempt's (no `run.attempt`, or another one's),
+  or holding a late result that could not be collected or kept — and the
+  resolver logs which.
 - **`collection_pending`** — a result was produced and could neither be brought
   back nor copied aside, or could not be recorded. The health cycle does not
   clear it while the testlog is on the container or the recorded result is
@@ -916,9 +917,11 @@ When the host answers again, a run that finished meanwhile has left its testlog
 behind. The health cycle collects it as that simulation's **late result** — kept
 on the `Error` simulation with its metrics unused, never published — and then
 clears the hold; the replica is repeated like any other failure. A run still
-going keeps the worker held until it ends. Only a directory that names no
-attempt (a run launched before `run.attempt` existed) is left for
-`util/recover_result.py release <worker>`.
+going keeps the worker held until it ends, and a collection that fails is
+tried again on the next cycle. What is left for `util/recover_result.py` is a
+directory that names no attempt (a run launched before `run.attempt` existed)
+or another attempt, and a testlog the collection keeps failing on: those keep
+the worker held until someone releases it.
 
 Once the generation closes, the engine repeats the missing replicas
 (`replica_policy: repeat`, once per generation by default) and only then
@@ -945,8 +948,9 @@ What to do:
    See [Status lifecycle](../docs/markdown/STATUS_LIFECYCLE.md#simulation).
 4. Check `util/recover_result.py list` afterwards: a collection that failed
    twice is preserved there rather than lost, and the workers still held after
-   a timeout — a run still going, or a directory that names no attempt — are
-   listed there too.
+   a timeout — a run still going, a directory that names no attempt or
+   another one, a late result that could not be collected — are listed there
+   too.
 
 ### The master-node cannot resolve host names
 

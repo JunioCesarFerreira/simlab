@@ -61,8 +61,9 @@ with nothing else on the pool.
    repeated or reported apart.
 2. **Provenance recorded and verified.** `SIMLAB_REQUIRE_CLEAN_BUILD=true` on the engine.
    Every experiment carries `provenance.engine.git_sha` equal to the tag, and
-   `firmware_snapshot.status = captured`. One Cooja image ID per campaign
-   (`PROVENANCE_GUIDE.md` §7).
+   `firmware_snapshot.status = captured`; an experiment that was run again
+   carries them per run, and every entry of its `runs` must pass too. One Cooja
+   image ID per campaign (`PROVENANCE_GUIDE.md` §7).
 3. **Firmware v2 only.** Use `rpl-udp-csma-v2`, plus `rpl-udp-tsch-v2` in CC only. Upload
    from `firmware/` with `python upload-firmware.py rpl-udp-csma-v2 rpl-udp-tsch-v2`. The default v2
    data conversion is used unchanged (16 metrics).

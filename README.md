@@ -135,7 +135,7 @@ sequenceDiagram
 - **Distributed processing:** parallel simulations on one or several machines.
 - **Event-driven coordination:** MongoDB Change Streams, with periodic fallbacks for missed events.
 - **Automation:** end-to-end execution, from evolution to result collection.
-- **Evidence kept with results:** replica completeness, a firmware snapshot per experiment and the host/container of each simulation.
+- **Evidence kept with results:** replica completeness, a firmware snapshot per run of each experiment and the host/container of each simulation.
 - **Benchmarks without Cooja:** DTLZ2, ZDT1 and SCH1, evaluated by the mo-engine (by the master-node for a batch).
 - **Infrastructure measurement:** a Universal Scalability Law benchmark and per-experiment CPU/memory telemetry.
 
