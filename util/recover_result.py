@@ -69,9 +69,18 @@ second session never opened, so no copy was made — the original may still be
 under ``COOJA.testlog``, and ``fetch --original`` will try that, but any run
 that has since used the worker will have deleted it. The worker being held is
 what makes that unlikely.
+
+The original is read only while the run directory still names the attempt
+that produced the result (``run.attempt``). Another attempt's name there means
+a later run used the worker, and its ``COOJA.testlog`` is that run's: the tool
+refuses rather than recording another simulation's result. A directory with no
+name at all predates the tag; the tool says it cannot confirm, and goes on.
+The preserved copy needs no such check — it is named after its attempt, and the
+runner only makes it while the directory is that attempt's.
 """
 import argparse
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -97,6 +106,7 @@ _make_importable()
 from bson import ObjectId                                      # noqa: E402
 
 from lib.credentials import SecretOpener                        # noqa: E402
+from lib.detached import ATTEMPT_FILE, attempt_tag, is_foreign  # noqa: E402
 from lib.transport import build_transport                       # noqa: E402
 from pylib import cooja_files                                   # noqa: E402
 from pylib.crypto.sealed import DEFAULT_KEY_PATH, Keystore      # noqa: E402
@@ -224,6 +234,8 @@ def _fetch(mongo, sim: dict, record: dict, out_dir: Path,
     local = out_dir / f"sim_{sim['_id']}.log"
     transport = build_transport(host, resource, _opener())
     with transport:
+        if remote_name == "COOJA.testlog":
+            _require_same_attempt(transport, record)
         print(f"fetching {transport.plan.remote_dir}/{remote_name} "
               f"from {host.get('name')}/{resource.get('name')}")
         transport.get_file(remote_name, str(local))
@@ -232,6 +244,28 @@ def _fetch(mongo, sim: dict, record: dict, out_dir: Path,
     if size == 0:
         raise SystemExit("the file is empty; nothing to recover")
     return local
+
+
+def _require_same_attempt(transport, record: dict) -> None:
+    """Refuse the original testlog unless the directory names this result's attempt.
+
+    ``COOJA.testlog`` is a fixed name in a directory every attempt on the
+    worker shares; the name in ``run.attempt`` is what says whose it is.
+    """
+    result = transport.exec_command(
+        f"cd {shlex.quote(transport.plan.remote_dir)} && "
+        f"cat {ATTEMPT_FILE} 2>/dev/null || true", timeout=30)
+    found = attempt_tag((result.stdout or "").strip())
+    expected = record.get("attempt_id")
+    if found is None:
+        print("the run directory records no attempt (it predates attempt "
+              "tags), so whose COOJA.testlog this is cannot be confirmed")
+        return
+    if is_foreign(found, expected):
+        raise SystemExit(
+            f"the run directory now holds the run of attempt {found}, not "
+            f"{expected}: its COOJA.testlog belongs to another simulation, "
+            "and this result is no longer on the worker")
 
 
 def cmd_fetch(args) -> None:

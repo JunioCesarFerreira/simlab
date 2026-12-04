@@ -313,6 +313,16 @@ Three things to know before using it:
   under `COOJA.testlog` and `fetch --original` will try it — but any run that
   has since used the worker has deleted it. The worker being held is what makes
   that unlikely rather than impossible.
+- **It reads the original only from a directory that names its attempt.**
+  `COOJA.testlog` is a fixed name, and `run.attempt` says whose run the
+  directory holds:
+  - another attempt's name means a later run used the worker, and the tool
+    refuses rather than record that run's testlog as this simulation's;
+  - no name at all means a run from before the tag, and the tool says it
+    cannot confirm, then goes on.
+
+  The preserved copy needs no such check. It is named after its attempt, and
+  the master-node makes it only while the directory is that attempt's.
 - **The health cycle will not release the worker before a decision.** A
   `collection_pending` hold is kept until the simulation records
   `recovered_result` or `unfetched_result.discarded`, or is deleted; the

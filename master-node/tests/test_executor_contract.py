@@ -85,6 +85,11 @@ def wired(entry, monkeypatch, tmp_path):
         detached.wait.return_value = outcome or RunOutcome(
             completed=True, exit_code=0)
         detached.terminate.return_value = False
+        # A MagicMock answers anything, and a truthy mock here would read as
+        # "the run directory belongs to another attempt". The quiet answer is
+        # the real object's for a directory that is this attempt's.
+        detached.attempt_id = ATTEMPT
+        detached.is_foreign.return_value = False
         monkeypatch.setattr(entry, "DetachedRun", lambda *a, **k: detached)
 
         transport = MagicMock()

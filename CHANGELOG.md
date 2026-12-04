@@ -5,6 +5,97 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased] — A result is its own attempt's, and a status is the services'
+
+### Fixed
+
+- **A result is collected only from a run directory that names its attempt.**
+  Every attempt on a worker shares one directory, and nothing said whose run
+  was in it. A follower kept reading `run.pid`, `run.exit` and `COOJA.testlog`
+  after another attempt launched there, and the reconciliation after a restart
+  adopted whatever the directory held. Either way, another simulation's
+  result could have been published as this one's; the same container
+  registered twice is the known way in. Each launch now writes `run.attempt`
+  before it starts anything. The adoption after a restart, the following, the
+  resume, the copy kept aside and the download all check it — the download
+  *after* the bytes arrive. Another attempt's name fails the simulation and holds the
+  worker (`ForeignRun`, `termination_unknown`), with nothing collected,
+  stopped or cleared. A directory from before the tag names nobody and is
+  handled as before.
+- **A recycled pid is no longer a live run, nor a target.** After a container
+  restart the numbers in `run.pid` and `run.pgid` are handed out again — `sshd`
+  can get one — and `kill -0` cannot tell. A live check could then hold a
+  worker for good, and a stop could signal an unrelated process group. Each
+  launch records the boot id and the start time of the group leader and of the
+  command (`run.ident`). A number whose start or boot differs is read as gone,
+  does not block the next launch, and is never signalled; a leader number that
+  changed hands also proves its group is empty.
+- **A pid read that overtook the launch.** The launch runs in the background,
+  so the read of `run.pid` could find the previous run's pid and record it as
+  this run's. The pid is now accepted only beside this attempt's tag, and a
+  directory that never shows the tag is an unconfirmed launch (worker held,
+  not released).
+- **Status routes.** `PATCH /simulations/{id}/status` and
+  `PATCH /generations/{id}/status` wrote any status from any status. A
+  simulation now accepts only `Error` from `Running` — abandoning a run whose
+  host is gone for good. That write also revokes the attempt and closes the
+  generation if it can. A generation accepts nothing. The rules of the three
+  routes live in `rest-api/api/status_rules.py`: 400 for an invalid id (the
+  generation route answered 500), 422 for a service's status, 409 for a move
+  not allowed from the current status, and a conditional write.
+  `SimulationRepository.update_status`, the unconditional `$set` behind the
+  simulation route, is replaced by `abandon()`.
+- **An outcome met by the collection retry escaped its handlers.** The retry
+  over a new session runs inside the handler of the first collection failure,
+  so what it raised — an unconfirmed stop, a lost ownership, an unrecorded
+  result, and now a directory of another attempt — reached none of the
+  handlers after it. The simulation was not marked, the worker was not held,
+  the release in `finally` handed it back to the pool, and the exception ended
+  the runner thread. `SimulationRunner._settle_control` now settles these
+  outcomes in one place, for the first collection and for the retry.
+- **The stale-reservation sweep could expire a published result.**
+  `expire_attempt` wrote `Error` with no status guard, unlike `mark_error`. A
+  reservation stays `reserved` while its run goes on if the write promoting it
+  failed; a run that published `Done` just before the sweep freed the
+  container would then have been turned into `Error`. It now refuses a `Done`
+  simulation.
+- **Creation in any status.** `POST /experiments/` and `POST /simulations/`
+  stored the status they were sent, so a client could create a `Done`
+  simulation, a result no run produced. Both now require `Waiting`.
+- **`util/recover_result.py --original`** refuses a directory that names
+  another attempt, instead of fetching a later run's testlog as this result.
+- **P3 in the launch wizard** names the minimum-degree (`g`) repair that the
+  adapter runs after the k-coverage and connectivity repairs.
+- **Per-seed aggregation** (`GenerationRepository.get_simulations_metrics_by_individual`):
+  the key was annotated with `Any`, which was not imported. Results are now
+  keyed by `int(seed)`, the unit the completeness record counts in, and
+  documents without a seed are kept apart, so their keys cannot collide with a
+  seed's.
+- **Power or connection loss** (`master-node/README.md`): the procedure said
+  nothing marks a remote run failed while its host is silent. That holds for
+  the reconciliation after a restart, not for a master-node that stayed up:
+  its runner keeps counting `SIM_TIMEOUT_SEC` while disconnected, fails the
+  run and holds the worker, and the hold is not cleared while the testlog is
+  there. A local run that left no testlog carries the recovery message, not
+  the unconfirmed-result one. A host gone for good is now abandoned through
+  the simulation status route.
+- **Runtime metrics** (`docs/markdown/RUNTIME_METRICS.md`): the series are
+  selected by time window and labels, so overlapping experiments count each
+  other's load; `Cancelled` is not collected automatically; a re-run keeps the
+  first run's block.
+- **Firmware traceability**: a re-run keeps the snapshot of its first start.
+
+### Added
+
+- **[Status lifecycle](docs/markdown/STATUS_LIFECYCLE.md)**: diagrams of the
+  statuses of experiments, generations and simulations, with who makes each
+  transition and what a client may change.
+- **`master-node/tests/test_detached_shell.py`**: the remote shells run under
+  `/bin/sh` against real processes — a recycled pid, a recycled group leader,
+  another boot, a directory of another attempt.
+
+---
+
 ## [Unreleased] — A wait on an unreachable host says so
 
 ### Changed

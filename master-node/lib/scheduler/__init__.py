@@ -23,6 +23,7 @@ from lib.scheduler.inventory import (
 )
 from lib.scheduler.runner import (
     CollectionFailed,
+    ForeignRun,
     LostOwnership,
     RunFailed,
     RunReport,
@@ -46,6 +47,7 @@ __all__ = [
     "snapshot_loads",
     "total_capacity",
     "CollectionFailed",
+    "ForeignRun",
     "LostOwnership",
     "RunFailed",
     "RunReport",

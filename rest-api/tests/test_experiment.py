@@ -83,6 +83,15 @@ class TestCreateExperiment:
         resp = client.post(f"{BASE}/", json=_VALID_PAYLOAD)
         assert resp.status_code == 500
 
+    @pytest.mark.parametrize("status", ["Running", "Done", "Error", "Cancelled", ""])
+    def test_a_new_experiment_is_waiting(self, client, mock_factory, status):
+        """The engine starts what is Waiting; created in any other status the
+        document records a run that never happened."""
+        resp = client.post(f"{BASE}/", json={**_VALID_PAYLOAD, "status": status})
+
+        assert resp.status_code == 422
+        mock_factory.experiment_repo.insert.assert_not_called()
+
     @staticmethod
     def _with_aggregators(objective_aggregator=None, default=None):
         objective = {"metric_name": "latency", "goal": "min"}
@@ -326,6 +335,11 @@ class TestUpdateExperimentStatus:
 
     def test_invalid_status_returns_422(self, client, mock_factory):
         assert self.patch(client, "Bogus").status_code == 422
+        mock_factory.experiment_repo.update_status_from.assert_not_called()
+
+    def test_an_invalid_id_is_400_before_anything_else(self, client, mock_factory):
+        resp = client.patch(f"{BASE}/not-an-id/status", params={"new_status": "Running"})
+        assert resp.status_code == 400
         mock_factory.experiment_repo.update_status_from.assert_not_called()
 
     def test_repo_error_returns_500(self, client, mock_factory):

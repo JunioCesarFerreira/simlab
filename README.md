@@ -170,6 +170,7 @@ sequenceDiagram
 | [Firmware metrics](docs/markdown/FIRMWARE_METRICS.md) | How every network metric is obtained and what it can support | Reference |
 | [Firmware traceability](docs/markdown/FIRMWARE_TRACEABILITY.md) | The per-experiment copy of the firmware | Reference |
 | [Runtime metrics](docs/markdown/RUNTIME_METRICS.md) | CPU/memory telemetry per experiment | Reference |
+| [Status lifecycle](docs/markdown/STATUS_LIFECYCLE.md) | The statuses of experiments, generations and simulations: who changes each, and what a client may | Reference |
 | [Synthetic mode](docs/markdown/SYNTHETIC_MODE.md) | Benchmarks and convergence indicators | Reference |
 | [GridFS storage](docs/markdown/GRIDFS_STORAGE.md) | Compression, and the measurements behind it | Reference and dated analysis |
 | [Provenance guide](docs/markdown/PROVENANCE_GUIDE.md) | Recording code and images, releasing with a DOI | Plan, not implemented |
@@ -488,7 +489,10 @@ These alter results compared with earlier versions, and are listed in
 - **Duplicate registrations are detected by address, not by machine.** One
   container registered twice under the same address is refused; the same
   machine reached through a DNS alias, a tunnel or a different published port
-  is not recognised as the same.
+  is not recognised as the same. If two registrations do reach one container,
+  each run directory still names the attempt that launched it, and a result is
+  collected only under that attempt: the other simulation is failed and its
+  worker held, rather than credited with a result that is not its own.
 - **Cancelling an experiment takes effect at the next generation boundary.**
   Simulations already queued still run.
 

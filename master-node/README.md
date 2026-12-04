@@ -171,12 +171,54 @@ Launching Cooja in its own session so the JVM outlives a dropped connection,
 and following it by polling. This is what lets a simulation survive a
 master-node restart.
 
+Every attempt that lands on a worker uses the same run directory. So each
+launch also records **whose run it is** and **which processes are its own**:
+
+| File | Written | Used for |
+|---|---|---|
+| `run.out` | by the run | Cooja's output, read incrementally |
+| `run.pgid` | before the start | the supervising shell's process group, which a stop signals |
+| `run.attempt` | before anything starts | the attempt that launched the run |
+| `run.ident` | before `run.pid` | the boot id, and the start time of the group leader and of the command |
+| `run.pid` | after the start | the command (`$!`), which *alive* asks about |
+| `run.exit` | at the end | the exit code; its presence means *finished* |
+
+These records support two checks:
+
+- **A result is collected only from a directory that names its attempt.**
+  Every path that collects checks `run.attempt`: following, resuming after a
+  restart, copying a testlog aside, and the download itself. The download is
+  checked *after* the bytes arrive. If the directory names another attempt:
+  - the following ends, and nothing is collected, stopped or cleared;
+  - the simulation is marked `Error`;
+  - the worker is held (`termination_unknown`).
+
+  Two attempts reach one directory only when something is wrong. The known
+  way is the same container registered twice.
+- **A pid is a process only while its start time matches.** After a container
+  restart, the numbers in `run.pid` and `run.pgid` are handed out again, and
+  `kill -0` cannot tell the difference. A number whose start time (field 22 of
+  `/proc/<pid>/stat`) or boot differs from `run.ident` belongs to another
+  process. It does not read as the run being alive, it does not block the next
+  launch, and it is never signalled.
+
+A directory without these two records — a run launched before they existed —
+is treated exactly as before. `tests/test_detached_shell.py` runs these shells
+under `/bin/sh` against real processes.
+
 ### `lib/recovery.py`
 
 Deciding what to do with containers still held from a previous process, and
-with runs nobody is following. Five answers, kept apart — alive, finished with
-a collectable result, gone (or no pid recorded), unreachable, and *still being
-prepared*.
+with runs nobody is following. Six answers, kept apart:
+
+- alive;
+- finished with a collectable result;
+- gone (or no pid recorded);
+- unreachable;
+- *another attempt's run*: a live process or a testlog in a directory that
+  names another attempt is not this simulation's, so the simulation is failed
+  and the worker held;
+- *still being prepared*.
 
 The last one is a grace rather than a probe: a container `reserved` moments ago
 has had nothing started on it, so there is no process to ask about, and the
@@ -310,6 +352,8 @@ stateDiagram-v2
     contact_lost --> running : reconnected; the run was unaffected
     running --> collecting : exit code recorded
     running --> unknown : had to be stopped and the stop was not confirmed
+    running --> unknown : the run directory names another attempt
+    collecting --> unknown : idem, seen after the download
     collecting --> done : mark_done()
     collecting --> pending_collection : both collection attempts failed
     collecting --> failed : nothing usable came back
@@ -379,6 +423,10 @@ is detached.
 ---
 
 ## Generation State Machine
+
+The statuses of all three documents — experiment, generation, simulation —
+are drawn together, with who makes each transition and what a client may
+change, in [Status lifecycle](../docs/markdown/STATUS_LIFECYCLE.md).
 
 ```mermaid
 stateDiagram-v2
@@ -470,7 +518,10 @@ than the code:
 * **Every lost confirmation around the launch** is treated as a possibly-active
   run: the send failing, the shell answering without a pid, and the pid read
   losing contact all say the same thing about the JVM. A stop that *is*
-  confirmed makes it an ordinary failure again.
+  confirmed makes it an ordinary failure again. The pid is read only beside
+  this attempt's tag. The launch runs in the background, so a read that
+  overtakes it would otherwise take the previous run's pid. A directory that
+  never shows the tag cannot be confirmed as stopped either.
 * **The reservation is held for the whole of the preparation**, by a heartbeat
   rather than by renewals at its two ends. The interval is at most a quarter
   of `RESERVATION_TTL_SEC` (capped at 60 seconds). After three TTLs without a
@@ -494,6 +545,14 @@ than the code:
   the evidence.
 * A run whose termination could not be confirmed leaves its worker **out of
   the pool**, not released.
+* **A result is this attempt's, or it is not collected.** Every collection
+  checks that the run directory still names the attempt (`run.attempt`), and
+  the download is checked after the bytes arrive. If the directory names
+  another attempt, the simulation is failed and the worker held. A run
+  launched before the tag existed names no attempt and is collected as before.
+* **A recycled pid is not a run.** Liveness and signals compare the start time
+  and boot recorded in `run.ident`. After a container restart, a number that
+  was handed to another process neither reads as alive nor receives a signal.
 * Losing contact is never treated as a failed run by itself; `SIM_TIMEOUT_SEC`
   keeps counting while disconnected.
 * There is **no** end-to-end *exactly once*. At most one publication per
@@ -684,7 +743,8 @@ docker exec master_node python /tmp/recover_result.py list
 `held_for.kind` says why, and there are two:
 
 - **`termination_unknown`** — a launch, a stop or an ownership check that could
-  not be confirmed, which all say the same thing about the remote JVM. Cleared
+  not be confirmed, which all say the same thing about the remote JVM, or a
+  run directory that names another attempt. Cleared
   by `resolve_held_workers()` as soon as the container answers with nothing
   alive and nothing left behind, usually within one health cycle. A hold that
   persists therefore means the container is still unreachable, still running
@@ -797,18 +857,34 @@ Symptom: after the machine comes back, an experiment sits at `Running` with its
 last generation short of its simulations, and the master-node log repeats
 `N simulation(s) waiting on host(s) that do not answer`.
 
-What the two kinds of simulation do:
+What the two kinds of simulation do when the master-node itself went down with
+the machine:
 
-- **Local ones** died with the machine. They are marked `Error` with
-  `Unconfirmed result: the run process ended without recording an exit code`
-  as soon as the master-node starts. Their artifacts are kept, the result is
-  not published, and they count as missing replicas.
+- **Local ones** died with the machine. The startup reconciliation finds the
+  process gone. If it left a testlog, the run is adopted, its artifacts are
+  kept, the result is not published, and the simulation is marked `Error` with
+  `Unconfirmed result: the run process ended without recording an exit code`;
+  if it left nothing, it is marked `Error` with
+  `Recovered: the master-node restarted and this simulation was no longer
+  running`. Either way it counts as a missing replica.
 - **Remote ones** are detached, so they keep running on the host when only the
   machine is down, and finish by themselves. They stay `Running` until the
-  master-node can reach the host, then are adopted and collected. Nothing
-  marks them failed while the host is silent — `SIM_TIMEOUT_SEC` applies only
-  after the container has answered — and that is deliberate: the result is
-  there, and failing the run would throw it away.
+  master-node can reach the host, then are adopted and collected. The
+  reconciliation marks nothing failed while the host is silent — it applies
+  `SIM_TIMEOUT_SEC` only after the container has answered — and that is
+  deliberate: the result is there, and failing the run would throw it away.
+
+**If the master-node stayed up** and only the connection was lost, the runs are
+still being followed by their runner threads, and there `SIM_TIMEOUT_SEC` keeps
+counting while disconnected (see *What the recovery does and does not
+guarantee*). An outage that outlasts what is left of a run's timeout ends it as
+`the simulation exceeded SIM_TIMEOUT_SEC and could not be stopped`: the
+simulation is marked `Error` and its worker is held (`termination_unknown`).
+When the host answers again, a run that finished meanwhile has left its testlog
+behind, so the hold is **not** cleared by the health cycle; that result is not
+collected, and the replica is repeated like any other failure. Clear the hold
+with `util/recover_result.py release <worker>` once you have decided the bytes
+are not needed.
 
 Once the generation closes, the engine repeats the missing replicas
 (`replica_policy: repeat`, once per generation by default) and only then
@@ -823,11 +899,17 @@ What to do:
    procedure for the last one.
 2. Wait. The summary line names each host, how many runs wait on it and for
    how long. Collection happens within a health cycle of the host answering.
-3. **Do not mark those simulations as `Error` by hand.** That is the one
-   intervention that loses results that exist. Do it only if the host is gone
-   for good, and say so in the experiment's notes.
+3. **Do not abandon those simulations while their host may come back.** That
+   is the one intervention that loses results that exist. If the host is gone
+   for good, abandon each one with
+   `PATCH /api/v1/simulations/{id}/status?new_status=Error`, and say so in the
+   experiment's notes. The route accepts only a `Running` simulation. It
+   revokes the attempt, so a result that turns up later is not published over
+   the decision, and it closes the generation if nothing else in it is active.
+   See [Status lifecycle](../docs/markdown/STATUS_LIFECYCLE.md#simulation).
 4. Check `util/recover_result.py list` afterwards: a collection that failed
-   twice is preserved there rather than lost.
+   twice is preserved there rather than lost, and the workers held after a
+   timeout are listed there too.
 
 ### The master-node cannot resolve host names
 

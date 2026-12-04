@@ -26,7 +26,12 @@ from bson import ObjectId
 from lib.detached import RunState
 import logging
 
-from lib.recovery import RECOVERY_MESSAGE, format_wait, reconcile_occupied_resources
+from lib.recovery import (
+    FOREIGN_RUN_MESSAGE,
+    RECOVERY_MESSAGE,
+    format_wait,
+    reconcile_occupied_resources,
+)
 from pylib.timeutil import utc_now
 
 #: The probe's answers, named.
@@ -724,3 +729,68 @@ class TestWaitingOnUnreachableHosts:
             report = reconcile_occupied_resources(mongo, probe=lambda h, r, pid: ALIVE)
         assert report.waiting == []
         assert not any("do not answer" in r.getMessage() for r in caplog.records)
+
+
+class TestARunThatIsNotThisSimulations:
+    """The run directory is shared; ``run.attempt`` says whose run is in it.
+
+    Adopting whatever the directory holds would collect another attempt's
+    result as this simulation's — the same container registered under two
+    hosts is the known way two attempts reach one directory. So a live
+    process or a testlog is adopted only when the directory names the
+    attempt the worker holds, or names nobody (a run from before the tag).
+    """
+
+    def tagged(self, state: RunState, attempt) -> RunState:
+        return RunState(alive=state.alive, finished=state.finished,
+                        exit_code=state.exit_code,
+                        testlog_bytes=state.testlog_bytes, attempt=attempt)
+
+    def reconcile(self, state, **resource_over):
+        mongo = FakeMongo(occupied=[resource(attempt_id="a1", **resource_over)],
+                          simulation=simulation("Running"))
+        adopted = []
+        report = reconcile_occupied_resources(
+            mongo, probe=lambda h, r, pid: state,
+            on_adopt=lambda *args: adopted.append(args))
+        return mongo, report, adopted
+
+    def test_a_live_run_of_another_attempt_is_not_adopted(self):
+        mongo, report, adopted = self.reconcile(self.tagged(ALIVE, "a2"))
+
+        assert adopted == [] and report.adopted == []
+        assert report.held == ["cooja1"]
+        # Its own run is not there: failed, so the replica can be repeated.
+        mongo.simulation_repo.mark_error.assert_called_once_with(
+            SIM_1, FOREIGN_RUN_MESSAGE, attempt_id="a1")
+        # Held, never released: the next placement would clear the other
+        # attempt's work.
+        mongo.resource_repo.hold.assert_called_once()
+        assert "a2" in mongo.resource_repo.hold.call_args.args[1]
+        mongo.resource_repo.force_release.assert_not_called()
+
+    def test_a_testlog_of_another_attempt_is_not_collected(self):
+        mongo, report, adopted = self.reconcile(self.tagged(FINISHED, "a2"))
+
+        assert adopted == []
+        assert report.failed_simulations == [str(SIM_1)]
+        mongo.resource_repo.force_release.assert_not_called()
+
+    def test_the_attempt_it_holds_is_adopted(self):
+        _, report, adopted = self.reconcile(self.tagged(FINISHED, "a1"))
+
+        assert report.adopted == ["cooja1"] and len(adopted) == 1
+
+    def test_a_directory_from_before_the_tag_is_adopted_as_before(self):
+        _, report, adopted = self.reconcile(self.tagged(ALIVE, None))
+
+        assert report.adopted == ["cooja1"] and len(adopted) == 1
+
+    def test_a_gone_run_in_a_foreign_directory_is_an_ordinary_gone(self):
+        """Nothing alive and nothing to collect: no other attempt's work is
+        at stake, so the worker is released and the simulation failed."""
+        mongo, report, _ = self.reconcile(self.tagged(GONE, "a2"))
+
+        assert report.released == ["cooja1"]
+        mongo.simulation_repo.mark_error.assert_called_once_with(
+            SIM_1, RECOVERY_MESSAGE, attempt_id="a1")

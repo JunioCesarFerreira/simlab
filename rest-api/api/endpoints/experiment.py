@@ -22,9 +22,15 @@ from pylib.batch_input import validate_batch_input
 from pylib.db import MongoRepository
 from pylib.firmware_snapshot import iter_snapshot_files
 from pylib.seed_aggregation import objective_aggregators
-from pylib.db.models.enums import EnumStatus
 from api.dependencies import get_factory
 from api.metrics_cache import hv_gd_cache
+from api.status_rules import (
+    EXPERIMENT_STATUS_FROM,
+    client_move,
+    explain_refusal,
+    object_id,
+    require_created_waiting,
+)
 from api.domain.experiment import (
     ExperimentDto,
     ExperimentFullDto,
@@ -47,13 +53,6 @@ router = APIRouter()
 
 #: What PUT /experiments/{id} may change.
 EDITABLE_EXPERIMENT_FIELDS = {"name"}
-
-#: The statuses a client may set, and the ones each is reached from.
-STATUS_FROM: dict[str, tuple[str, ...]] = {
-    EnumStatus.CANCELLED.value: (EnumStatus.WAITING.value, EnumStatus.RUNNING.value),
-    EnumStatus.WAITING.value: (EnumStatus.DONE.value, EnumStatus.ERROR.value,
-                               EnumStatus.CANCELLED.value),
-}
 
 
 def _settle_strategy_input(parameters: dict, source_options: dict) -> None:
@@ -93,7 +92,8 @@ def create_experiment(
     experiment: ExperimentDto,
     factory: MongoRepository = Depends(get_factory)
 ) -> str:
-    """Create a new experiment. Returns the generated experiment_id."""
+    """Create a new experiment, ``Waiting``. Returns the generated experiment_id."""
+    require_created_waiting(experiment.get("status"), "experiment")
     _settle_strategy_input(experiment["parameters"], experiment["source_repository_options"])
     _validate_seed_aggregators(experiment["parameters"])
     try:
@@ -224,35 +224,18 @@ def update_experiment_status(
     """Cancel an experiment that waits or runs, or put a finished one back to Waiting.
 
     Running, Done and Error are the engine's to set. Moving a running
-    experiment back to Waiting let the engine start it a second time.
+    experiment back to Waiting let the engine start it a second time. The
+    rules are in ``api/status_rules.py``.
     """
-    valid = {s.value for s in EnumStatus}
-    if new_status not in valid:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Invalid status {new_status!r}; expected one of {sorted(valid)}",
-        )
-    allowed_from = STATUS_FROM.get(new_status)
-    if allowed_from is None:
-        raise HTTPException(
-            status_code=422,
-            detail=f"{new_status} is set by the engine; a client sets {sorted(STATUS_FROM)}")
+    object_id(experiment_id, "experiment_id")
+    allowed_from = client_move(new_status, EXPERIMENT_STATUS_FROM, owner="the engine")
     try:
         if factory.experiment_repo.update_status_from(experiment_id, new_status, allowed_from):
             return True
         doc = factory.experiment_repo.get(experiment_id)
-    except bson_errors.InvalidId:
-        raise HTTPException(status_code=400, detail="Invalid experiment_id")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    if not doc:
-        raise HTTPException(status_code=404, detail="Experiment not found")
-    if doc.get("status") == new_status:
-        return True
-    raise HTTPException(
-        status_code=409,
-        detail=f"cannot go from {doc.get('status')} to {new_status}; "
-               f"{new_status} is reached from {sorted(allowed_from)}")
+    return explain_refusal(doc, new_status, allowed_from, "Experiment")
 
 
 @router.patch("/{experiment_id}/analysis-file", response_model=str)

@@ -92,6 +92,10 @@ kept in `option_keys`, so the resolution stays auditable.
   what its later simulations run **without** changing its snapshot, which
   captures the state at start time. Do not edit a repository that a running
   experiment uses.
+- **Run again.** An experiment put back to `Waiting` through the API (from
+  `Done`, `Error` or `Cancelled`) keeps the snapshot of its first start: the
+  claim refuses an existing block. If its repositories changed in between, the
+  snapshot no longer describes what the second run executed.
 
 ## API
 

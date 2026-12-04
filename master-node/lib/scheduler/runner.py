@@ -18,7 +18,9 @@ from typing import Any, Callable, Optional
 
 from bson import ObjectId
 
-from lib.detached import RUN_ARTIFACTS, LiveRunPresent, assert_no_live_run
+from lib.detached import (
+    ATTEMPT_FILE, RUN_ARTIFACTS, LiveRunPresent, assert_no_live_run, attempt_tag,
+)
 from lib.scheduler.workload import workload_of
 from lib.transport import TransportError, build_transport
 from pylib.db.models.infra import operator_configured
@@ -191,6 +193,24 @@ class TerminationUnconfirmed(Exception):
     def __init__(self, message: str, *, started: bool = True):
         super().__init__(message)
         self.started = started
+
+
+class ForeignRun(TerminationUnconfirmed):
+    """The run directory names another attempt, so nothing in it is this run's.
+
+    The directory is shared by every attempt that lands on a worker, and
+    ``run.attempt`` says which one launched what is in it now. When that is
+    not this attempt, the exit code, the testlog and the processes there all
+    belong to someone else: collecting them would publish another
+    simulation's result as this one's, and stopping or clearing them would
+    destroy another attempt's work.
+
+    Handled as an unconfirmed termination, deliberately: this simulation is
+    failed — its own result is not there — and the worker is held, untouched,
+    until a pass that asks the container finds it clear. It only arises when
+    two attempts reached one directory, which the reservations exist to
+    prevent; the same container registered twice is the known way in.
+    """
 
 
 class LostOwnership(Exception):
@@ -477,82 +497,43 @@ class SimulationRunner:
             log.warning("[%s] Skipping simulation %s (prepare failed)", where, sim_oid)
             self._fail(sim, sim_oid, "Failed to prepare simulation files", attempt_id)
         except ResultNotRecorded as e:
-            # The artifacts exist and the simulation does not reference them.
-            # Nothing remote may be cleaned and the worker may not be handed
-            # on: both would destroy the only evidence of a run that produced
-            # a result.
-            log.error(
-                "[%s] %s produced artifacts that could not be recorded: %s. "
-                "Holding %s", where, sim_oid, e, resource.get("name"),
-            )
-            skip_release = True
-            self._quarantine(
-                resource, attempt_id, str(e),
-                held_for=self._unresolved(
-                    "collection_pending", sim_oid, attempt_id, resource))
+            skip_release = self._settle_control(
+                e, sim, sim_oid, resource, attempt_id, where)
         except CollectionFailed as e:
             # The run finished; bringing its result back did not. Tried again
             # over a new session, because the retries inside the transport
             # reopen the channel and not the connection.
             log.warning("[%s] %s: %s; retrying over a new session", where, sim_oid, e)
-            if not self._retry_collection(sim, host, resource, attempt_id, e):
-                # Exhausted *and* nothing was copied aside. The original
-                # testlog is still under the name the next run deletes, so
-                # the worker is held rather than released.
-                skip_release = True
-                self._quarantine(
-                    resource, attempt_id,
-                    f"result not collected and not preserved: {e}",
-                    held_for=self._unresolved(
-                        "collection_pending", sim_oid, attempt_id, resource,
-                        remote_pid=e.pid))
+            try:
+                retried = self._retry_collection(sim, host, resource, attempt_id, e)
+            except (ResultNotRecorded, TerminationUnconfirmed, LostOwnership) as outcome:
+                # The retry collects again and can meet the same outcomes as
+                # the first collection. Raised from inside this handler they
+                # reached none of the ones below: the simulation was not
+                # marked, the worker was not held, and the release in
+                # `finally` handed it back to the pool.
+                skip_release = self._settle_control(
+                    outcome, sim, sim_oid, resource, attempt_id, where)
+            else:
+                if not retried:
+                    # Exhausted *and* nothing was copied aside. The original
+                    # testlog is still under the name the next run deletes,
+                    # so the worker is held rather than released.
+                    skip_release = True
+                    self._quarantine(
+                        resource, attempt_id,
+                        f"result not collected and not preserved: {e}",
+                        held_for=self._unresolved(
+                            "collection_pending", sim_oid, attempt_id, resource,
+                            remote_pid=e.pid))
         except RunFailed as e:
             # The run produced nothing usable and nothing is left executing.
             log.warning("[%s] %s did not complete: %s", where, sim_oid, e)
             self._fail(sim, sim_oid, str(e), attempt_id)
             self._clear_remote_after_failure(resource, attempt_id)
-        except TerminationUnconfirmed as e:
-            log.error(
-                "[%s] Could not confirm that the run was stopped: %s. "
-                "Disabling %s so nothing else is placed on it until someone "
-                "has looked", where, e, resource.get("name"),
-            )
-            skip_release = True
-            if e.started:
-                self._fail(sim, sim_oid, str(e), attempt_id)
-            else:
-                # Found something alive before anything was sent. The worker
-                # is out of the pool either way; the simulation is placed
-                # again rather than written off.
-                self._requeue(sim_oid, attempt_id, str(e))
-            self._quarantine(
-                resource, attempt_id, str(e),
-                held_for=self._unresolved(
-                    "termination_unknown", sim_oid, attempt_id, resource))
-        except LostOwnership as e:
-            # Not the simulation's fault, so it is not marked in error: it
-            # goes back to the queue and is placed again. The container is
-            # already someone else's, which is why the release below finds
-            # nothing of ours to give back.
-            log.warning(
-                "[%s] Attempt %s lost %s: %s; returning it to the queue",
-                where, attempt_id, sim_oid, e,
-            )
-            self._requeue(sim_oid, attempt_id, str(e))
-            if e.stopped is False:
-                # Ownership was lost *and* the run could not be stopped. The
-                # pool already believes this container is free, so the only
-                # thing that keeps a second simulation off a worker with a
-                # live JVM is taking it out administratively.
-                log.error(
-                    "[%s] The run could not be stopped after losing the "
-                    "container; disabling %s", where, resource.get("name"),
-                )
-                skip_release = True
-                self._quarantine(
-                    resource, None, f"ownership lost and the run survived: {e}",
-                    held_for=self._unresolved(
-                        "termination_unknown", sim_oid, attempt_id, resource))
+        except (TerminationUnconfirmed, LostOwnership) as e:
+            skip_release = self._settle_control(
+                e, sim, sim_oid, resource, attempt_id, where)
         except TransportError as e:
             # Reaching the container failed. The simulation never started, so
             # it is a plain failure — distinct from losing contact with a run
@@ -585,6 +566,84 @@ class SimulationRunner:
                     self._following.discard(attempt_id)
                 if self._on_release is not None:
                     self._on_release()
+
+    def _settle_control(
+        self,
+        outcome: Exception,
+        sim: dict,
+        sim_oid: ObjectId,
+        resource: dict,
+        attempt_id: str,
+        where: str,
+    ) -> bool:
+        """Act on an outcome that decides about the worker; True skips the release.
+
+        Three outcomes decide about the worker as well as the simulation, and
+        they arrive from two places: the run itself, and the collection
+        retried over a new session. Settled here, once, so the two cannot
+        drift — the retry's copy of this decision was missing altogether.
+        """
+        if isinstance(outcome, ResultNotRecorded):
+            # The artifacts exist and the simulation does not reference them.
+            # Nothing remote may be cleaned and the worker may not be handed
+            # on: both would destroy the only evidence of a run that produced
+            # a result.
+            log.error(
+                "[%s] %s produced artifacts that could not be recorded: %s. "
+                "Holding %s", where, sim_oid, outcome, resource.get("name"),
+            )
+            self._quarantine(
+                resource, attempt_id, str(outcome),
+                held_for=self._unresolved(
+                    "collection_pending", sim_oid, attempt_id, resource))
+            return True
+
+        if isinstance(outcome, TerminationUnconfirmed):
+            log.error(
+                "[%s] Could not confirm that the run was stopped: %s. "
+                "Disabling %s so nothing else is placed on it until someone "
+                "has looked", where, outcome, resource.get("name"),
+            )
+            if outcome.started:
+                self._fail(sim, sim_oid, str(outcome), attempt_id)
+            else:
+                # Found something alive before anything was sent. The worker
+                # is out of the pool either way; the simulation is placed
+                # again rather than written off.
+                self._requeue(sim_oid, attempt_id, str(outcome))
+            self._quarantine(
+                resource, attempt_id, str(outcome),
+                held_for=self._unresolved(
+                    "termination_unknown", sim_oid, attempt_id, resource))
+            return True
+
+        if isinstance(outcome, LostOwnership):
+            # Not the simulation's fault, so it is not marked in error: it
+            # goes back to the queue and is placed again. The container is
+            # already someone else's, which is why the release finds nothing
+            # of ours to give back.
+            log.warning(
+                "[%s] Attempt %s lost %s: %s; returning it to the queue",
+                where, attempt_id, sim_oid, outcome,
+            )
+            self._requeue(sim_oid, attempt_id, str(outcome))
+            if outcome.stopped is not False:
+                return False
+            # Ownership was lost *and* the run could not be stopped. The pool
+            # already believes this container is free, so the only thing that
+            # keeps a second simulation off a worker with a live JVM is taking
+            # it out administratively.
+            log.error(
+                "[%s] The run could not be stopped after losing the "
+                "container; disabling %s", where, resource.get("name"),
+            )
+            self._quarantine(
+                resource, None, f"ownership lost and the run survived: {outcome}",
+                held_for=self._unresolved(
+                    "termination_unknown", sim_oid, attempt_id, resource))
+            return True
+
+        raise TypeError(f"not a control outcome: {outcome!r}")
 
     def _started(
         self, resource_id: Any, sim_oid: ObjectId, attempt_id: str
@@ -1027,8 +1086,17 @@ class SimulationRunner:
         decides what to do with them.
         """
         name = f"{PRESERVED_PREFIX}-{attempt_id}.testlog"
+        tag = attempt_tag(attempt_id)
+        # The copy is named after this attempt, so it must hold this
+        # attempt's bytes: a directory another attempt has launched into holds
+        # that attempt's testlog under the same name.
+        guard = (
+            f"T=$(head -c 64 {ATTEMPT_FILE} 2>/dev/null | tr -cd 'A-Za-z0-9_-'); "
+            f'if [ -n "$T" ] && [ "$T" != {tag} ]; then echo foreign; exit 0; fi; '
+        ) if tag else ""
         command = (
             f"cd {shlex.quote(_remote_dir_of(transport))} 2>/dev/null; "
+            f"{guard}"
             f"[ -s COOJA.testlog ] && cp -f COOJA.testlog {shlex.quote(name)} "
             f"&& echo kept"
         )
@@ -1037,7 +1105,13 @@ class SimulationRunner:
         except Exception as error:
             log.warning("Could not preserve the result remotely: %s", error)
             return None
-        if "kept" not in (result.stdout or ""):
+        answer = result.stdout or ""
+        if "foreign" in answer:
+            log.error(
+                "Not preserving the testlog for attempt %s: the run directory "
+                "now belongs to another attempt", attempt_id)
+            return None
+        if "kept" not in answer:
             return None
         log.info("Kept the unfetched testlog as %s", name)
         return name

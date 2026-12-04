@@ -47,6 +47,15 @@ class TestCreateSimulation:
         resp = client.post(f"{BASE}/", json=_VALID_PAYLOAD)
         assert resp.status_code == 500
 
+    @pytest.mark.parametrize("status", ["Running", "Done", "Error", "Cancelled", ""])
+    def test_a_new_simulation_is_waiting(self, client, mock_factory, status):
+        """Created Done, it was a result no run produced, read by the
+        aggregation like any other."""
+        resp = client.post(f"{BASE}/", json={**_VALID_PAYLOAD, "status": status})
+
+        assert resp.status_code == 422
+        mock_factory.simulation_repo.insert.assert_not_called()
+
 
 # ── Where it ran ─────────────────────────────────────────────────────────────
 
@@ -316,18 +325,84 @@ class TestDownloadSimulationFile:
 
 # ── PATCH /{sim_id}/status ────────────────────────────────────────────────────
 class TestUpdateSimulationStatus:
-    def test_success(self, client, mock_factory):
-        mock_factory.simulation_repo.update_status.return_value = None
-        resp = client.patch(f"{BASE}/{SIM_ID}/status", params={"new_status": "Running"})
-        assert resp.status_code == 200
-        assert resp.json() is True
+    """A client may abandon a running simulation, and nothing else.
 
-    def test_repo_error_returns_500(self, client, mock_factory):
-        mock_factory.simulation_repo.update_status.side_effect = RuntimeError("db error")
-        resp = client.patch(f"{BASE}/{SIM_ID}/status", params={"new_status": "Running"})
-        assert resp.status_code == 500
+    The route used to write any status from any status. A Running simulation
+    put back to Waiting would run twice; a Done one turned into Error would
+    rewrite a result the optimiser had already read.
+    """
+
+    def patch(self, client, status, sim_id=SIM_ID):
+        return client.patch(f"{BASE}/{sim_id}/status", params={"new_status": status})
+
+    def test_a_running_simulation_can_be_abandoned(self, client, mock_factory):
+        mock_factory.simulation_repo.abandon.return_value = {
+            "_id": ObjectId(SIM_ID), "generation_id": ObjectId(GEN_ID),
+            "attempt_id": "a1"}
+
+        resp = self.patch(client, "Error")
+
+        assert resp.status_code == 200 and resp.json() is True
+        args = mock_factory.simulation_repo.abandon.call_args.args
+        assert args[0] == ObjectId(SIM_ID)
+        assert "Abandoned" in args[1]
+
+    def test_its_generation_is_re_evaluated(self, client, mock_factory):
+        """Every path that fails a simulation closes its generation if it can;
+        the one that did not left an experiment waiting for ever."""
+        mock_factory.simulation_repo.abandon.return_value = {
+            "_id": ObjectId(SIM_ID), "generation_id": ObjectId(GEN_ID)}
+
+        self.patch(client, "Error")
+
+        mock_factory.generation_repo.close_if_finished.assert_called_once_with(
+            ObjectId(GEN_ID))
+
+    def test_a_failed_close_does_not_undo_the_abandon(self, client, mock_factory):
+        mock_factory.simulation_repo.abandon.return_value = {
+            "_id": ObjectId(SIM_ID), "generation_id": ObjectId(GEN_ID)}
+        mock_factory.generation_repo.close_if_finished.side_effect = RuntimeError("db")
+
+        assert self.patch(client, "Error").status_code == 200
+
+    @pytest.mark.parametrize("current", ["Done", "Waiting", "Cancelled"])
+    def test_only_a_running_one_can_be_abandoned(self, client, mock_factory, current):
+        # Done is a published result; Waiting is the dispatcher's.
+        mock_factory.simulation_repo.abandon.return_value = None
+        mock_factory.simulation_repo.get.return_value = {"status": current}
+
+        resp = self.patch(client, "Error")
+
+        assert resp.status_code == 409
+        assert current in resp.json()["detail"]
+        mock_factory.generation_repo.close_if_finished.assert_not_called()
+
+    def test_asking_for_the_status_it_has_is_not_an_error(self, client, mock_factory):
+        mock_factory.simulation_repo.abandon.return_value = None
+        mock_factory.simulation_repo.get.return_value = {"status": "Error"}
+        assert self.patch(client, "Error").status_code == 200
+
+    def test_a_missing_simulation_is_404(self, client, mock_factory):
+        mock_factory.simulation_repo.abandon.return_value = None
+        mock_factory.simulation_repo.get.return_value = None
+        assert self.patch(client, "Error").status_code == 404
+
+    @pytest.mark.parametrize("status", ["Waiting", "Running", "Done", "Cancelled"])
+    def test_the_service_statuses_are_refused(self, client, mock_factory, status):
+        resp = self.patch(client, status)
+
+        assert resp.status_code == 422
+        assert "master-node" in resp.json()["detail"]
+        mock_factory.simulation_repo.abandon.assert_not_called()
 
     def test_an_unknown_status_is_refused(self, client, mock_factory):
-        resp = client.patch(f"{BASE}/{SIM_ID}/status", params={"new_status": "Finished"})
-        assert resp.status_code == 422
-        mock_factory.simulation_repo.update_status.assert_not_called()
+        assert self.patch(client, "Finished").status_code == 422
+        mock_factory.simulation_repo.abandon.assert_not_called()
+
+    def test_an_invalid_id_is_400(self, client, mock_factory):
+        assert self.patch(client, "Error", sim_id="not-an-id").status_code == 400
+        mock_factory.simulation_repo.abandon.assert_not_called()
+
+    def test_repo_error_returns_500(self, client, mock_factory):
+        mock_factory.simulation_repo.abandon.side_effect = RuntimeError("db error")
+        assert self.patch(client, "Error").status_code == 500

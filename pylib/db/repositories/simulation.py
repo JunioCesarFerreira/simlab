@@ -132,11 +132,44 @@ class SimulationRepository:
             return None
         return picture if isinstance(picture, ObjectId) else ObjectId(str(picture))
 
-    def update_status(self, sim_id: str, status: str):
+    def abandon(self, sim_id: ObjectId, system_message: str) -> Optional[dict]:
+        """Fail a ``Running`` simulation on an operator's decision, and revoke its attempt.
+
+        The one status a client may write on a simulation (``PATCH
+        /simulations/{id}/status`` with ``Error``), for a run whose host is
+        gone for good: the reconciliation never fails a run it cannot reach,
+        so without this the simulation — and with it its generation and its
+        experiment — would wait for ever.
+
+        Only from ``Running``, in one conditional write. A published result is
+        final, and a ``Waiting`` simulation is the dispatcher's: it may be
+        placed between a read and this write.
+
+        The attempt is revoked in the same write, as in :meth:`expire_attempt`.
+        The master-node's writes compare ``_id`` and ``attempt_id`` only, so a
+        follower that reconnects later would otherwise publish over the
+        decision — ``Done`` after the engine has already repeated the replica.
+        With it cleared, that publish matches nothing and the late result is
+        discarded.
+
+        Replaced ``update_status``, an unconditional ``$set`` that let a client
+        move any simulation to any status.
+
+        Returns the document as it was *before* the write (its
+        ``generation_id`` and ``attempt_id``), or ``None`` when nothing
+        matched: no such simulation, or one that is not ``Running``.
+        """
         with self.connection.connect() as db:
-            db["simulations"].update_one(
-                {"_id": ObjectId(sim_id)},
-                {"$set": {"status": status}}
+            return db["simulations"].find_one_and_update(
+                {"_id": sim_id, "status": EnumStatus.RUNNING},
+                {"$set": {
+                    "status": EnumStatus.ERROR,
+                    "end_time": utc_now(),
+                    "system_message": system_message,
+                    "attempt_id": None,
+                }},
+                projection={"generation_id": 1, "attempt_id": 1},
+                return_document=ReturnDocument.BEFORE,
             )
 
     def _attempt_filter(
@@ -273,10 +306,18 @@ class SimulationRepository:
 
         Used by the stale-reservation sweep, which is the one place that ends
         an attempt the owner may still believe in.
+
+        Never over a published result — the invariant :meth:`mark_error`
+        keeps, and which this write lacked. The sweep acts on a reservation
+        that is still ``reserved``, and one stays that way while its run goes
+        on if the write that promotes it failed; the run can then publish
+        ``Done`` an instant before the sweep frees the container, and the
+        expiry would have turned that result into ``Error``.
         """
         with self.connection.connect() as db:
             res = db["simulations"].update_one(
-                {"_id": sim_id, "attempt_id": attempt_id},
+                {"_id": sim_id, "attempt_id": attempt_id,
+                 "status": {"$ne": EnumStatus.DONE}},
                 {"$set": {
                     "status": EnumStatus.ERROR,
                     "end_time": utc_now(),

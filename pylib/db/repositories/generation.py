@@ -585,21 +585,27 @@ class GenerationRepository:
         # weigh that seed twice in the mean while the completeness record,
         # which counts seeds, still said two of two. The later result wins:
         # it is the one the repetition was for.
-        latest: dict[tuple[str, Any], dict] = {}
+        #
+        # Keyed by ``int(seed)``, the unit ``_completeness_of`` and
+        # ``all_planned_replicas_done`` count in. Documents without a seed
+        # (legacy) have nothing to deduplicate by and are kept apart, every
+        # one of them, so nothing is silently dropped — and so no key built
+        # for them can collide with a real seed's.
+        latest: dict[tuple[str, int], dict] = {}
+        unseeded: list[dict] = []
         for sim in sims:
-            key = (sim.get("individual_id", ""), sim.get("random_seed"))
-            if key[1] is None:
-                # No seed to deduplicate by — legacy documents. Kept, under a
-                # key of their own, so nothing is silently dropped.
-                latest[(key[0], id(sim))] = sim
+            seed = sim.get("random_seed")
+            if seed is None:
+                unseeded.append(sim)
                 continue
+            key = (str(sim.get("individual_id", "")), int(seed))
             kept = latest.get(key)
             if kept is None or _ended_after(sim, kept):
                 latest[key] = sim
 
         # Accumulate per individual
         accumulated: dict[str, dict[str, list[float]]] = {}
-        for sim in latest.values():
+        for sim in (*latest.values(), *unseeded):
             ind_id = sim.get("individual_id", "")
             metrics_map = sim.get("network_metrics") or {}
             if ind_id not in accumulated:

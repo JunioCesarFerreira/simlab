@@ -75,6 +75,18 @@ a manual retry. An operator can also trigger a collection on demand via
 The summary is computed over **all** finite aggregate-scope samples of the window.
 CPU is in percent of one core and summed over the containers, so it can exceed
 100.
+
+The series are selected by **time window and container labels, not by
+experiment**: every SimLab container of this machine in the window is counted.
+When two experiments overlap in time, each one's block includes the other's
+load (and an idle stretch of the pool counts as well), so read the summary as
+the load of the stack during the run, not as the cost of that experiment alone.
+
+Only `Done` and `Error` are collected automatically. A `Cancelled` experiment
+gets no block unless one is requested through the collect endpoint. An
+experiment put back to `Waiting` and run again keeps the block of its first
+run: the watcher and the sweep only act on a missing or retryable block, so a
+second collection has to be requested by hand.
 New metric summaries can be added alongside `cpu` / `memory` without breaking
 existing documents.
 

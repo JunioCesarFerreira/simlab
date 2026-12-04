@@ -37,6 +37,31 @@ about POSIX:
 The portable wrapper is used rather than ``setsid --fork``: both work here, but
 ``--fork`` is a util-linux flag that busybox does not have, and a remote host
 is not guaranteed to be Ubuntu.
+
+Whose run, and which process
+----------------------------
+Two things a number in a file cannot say on its own, and each is recorded at
+launch so that it can be checked later:
+
+* **Which attempt the directory belongs to** — ``run.attempt``. The run
+  directory is shared by every attempt that lands on a worker, so "the testlog
+  in this directory" is only *this simulation's* result if the directory says
+  so. Every collection checks it — while following, after a restart, before a
+  copy is kept aside and after the download — and a directory that names
+  another attempt is never read as this one's result.
+* **Which process a pid is** — ``run.ident``: the kernel's boot id and the
+  start time (field 22 of ``/proc/<pid>/stat``) of the group leader and of the
+  command. After a container restart the numbers in ``run.pid`` and
+  ``run.pgid`` are handed out again — in a fresh PID namespace they are small
+  and soon reused, by ``sshd`` among others — and ``kill -0`` cannot tell the
+  difference. A pid whose start time, or boot, differs from the recorded one
+  is somebody else's: it is not read as the run being alive, and it is never
+  signalled. The kernel does not reuse a number while a process group still
+  uses it as its id, so a leader number that now names another process also
+  proves the old group is empty.
+
+Both are additive. A directory written before them has neither file, and every
+check then answers as it did before they existed.
 """
 import logging
 import re
@@ -55,22 +80,107 @@ EXIT_FILE = "run.exit"
 # children with it. Recorded separately because it is not the pid: `$!` is the
 # command, and the group is led by the shell that supervises it.
 PGID_FILE = "run.pgid"
-RUN_ARTIFACTS = (OUT_FILE, PID_FILE, EXIT_FILE, PGID_FILE)
+# Which attempt launched the run in this directory. Written before anything
+# starts, so a directory with a pid of ours always has it.
+ATTEMPT_FILE = "run.attempt"
+# `<boot id> <leader start> <command start>`: what tells the processes of this
+# run from later ones that were given the same numbers. See the module doc.
+IDENT_FILE = "run.ident"
+RUN_ARTIFACTS = (OUT_FILE, PID_FILE, EXIT_FILE, PGID_FILE, ATTEMPT_FILE, IDENT_FILE)
+
+#: The kernel's id for the current boot; processes of another boot are gone.
+BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 
 __all__ = [
-    "OUT_FILE", "PID_FILE", "EXIT_FILE", "PGID_FILE", "RUN_ARTIFACTS",
-    "STATUS_PREFIX",
+    "OUT_FILE", "PID_FILE", "EXIT_FILE", "PGID_FILE", "ATTEMPT_FILE",
+    "IDENT_FILE", "RUN_ARTIFACTS", "STATUS_PREFIX",
     "DetachedRun", "DetachedRunError", "LaunchUnconfirmed", "RunHandle", "RunOutcome", "RunProgress",
     "build_launch_command", "build_poll_command", "build_inspect_command",
     "build_live_check_command", "assert_no_live_run", "LiveRunPresent",
     "build_dir_inspect_command", "inspect_dir",
     "parse_poll_output", "parse_inspect_output", "inspect_run", "is_running",
-    "RunState",
+    "RunState", "attempt_tag", "is_foreign",
 ]
 
 # Prefix of the status line, chosen so it cannot be confused with Cooja output.
 STATUS_PREFIX = "SIMLABRUN"
-_STATUS_RE = re.compile(rf"^{STATUS_PREFIX} (\S+) (\d) (\d+)$")
+# `SIMLABRUN <exit> <alive> <bytes> [<attempt>]`. The fourth field is optional
+# so that an answer from a shell composed before it existed still parses.
+_STATUS_RE = re.compile(rf"^{STATUS_PREFIX} (\S+) (\d) (\d+)(?: (\S+))?$")
+
+# What an attempt tag may contain, on both sides of the wire: the remote shell
+# strips the file to this set before printing it, so the two compare equal.
+_TAG_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+_TAG_MAX = 64
+
+
+def attempt_tag(attempt_id: Optional[str]) -> Optional[str]:
+    """The form of an attempt id that is written to, and read from, ``run.attempt``.
+
+    Attempt ids are ``uuid4().hex``, so this changes nothing for them; it
+    exists so that whatever is compared is exactly what the shell can print.
+    """
+    if not attempt_id:
+        return None
+    tag = _TAG_UNSAFE.sub("", str(attempt_id))[:_TAG_MAX]
+    return tag or None
+
+
+def is_foreign(recorded: Optional[str], attempt_id: Optional[str]) -> bool:
+    """Whether a run directory *provably* belongs to another attempt.
+
+    Only a recorded tag that differs is evidence. A directory without one was
+    launched before tags existed, and a caller with no attempt (the synthetic
+    path) has nothing to compare: both answer ``False``, which is what every
+    check answered before this one.
+    """
+    expected = attempt_tag(attempt_id)
+    return bool(recorded and expected and recorded != expected)
+
+
+# ── shell fragments shared by every command that looks at a run ─────────────
+
+# Field 22 of /proc/<pid>/stat is when the process started, in clock ticks
+# since boot. The name in field 2 may hold spaces and parentheses, so the
+# fields are counted after its last closing parenthesis. Double quotes only:
+# this also goes inside the launch's single-quoted inner script.
+_SH_START = 'st() { sed "s/.*) //" "/proc/$1/stat" 2>/dev/null | cut -d" " -f20; }; '
+
+# Reads the recorded identity (RB boot, RL leader start, RC command start; `-`
+# when unknown) and defines two predicates:
+#   other PID START  true only when PID provably names another process —
+#                    another boot, or a different start for that number;
+#   live PID START   kill -0, unless the number is provably another process's.
+# Without run.ident every value is `-`, `other` is never true, and `live` is
+# exactly the guarded `kill -0` it replaced.
+_SH_IDENTITY = (
+    _SH_START
+    + f"CB=$(cat {BOOT_ID_PATH} 2>/dev/null); "
+    + f"RB=-; RL=-; RC=-; [ -f {IDENT_FILE} ] && read RB RL RC < {IDENT_FILE}; "
+    + "RB=${RB:--}; RL=${RL:--}; RC=${RC:--}; "
+    + 'other() { if [ "$RB" != - ] && [ -n "$CB" ] && [ "$RB" != "$CB" ]; '
+    + "then return 0; fi; "
+    + '[ "$2" != - ] || return 1; N=$(st "$1"); [ -n "$N" ] && [ "$N" != "$2" ]; }; '
+    + 'live() { [ -n "$1" ] && [ "$1" != - ] && kill -0 "$1" 2>/dev/null '
+    + '&& ! other "$1" "$2"; }; '
+)
+
+# The attempt recorded in the directory, stripped to the characters a tag may
+# hold, so that a damaged file cannot break the status line. Empty when absent.
+_SH_TAG = (
+    f"T=$(head -c {_TAG_MAX} {ATTEMPT_FILE} 2>/dev/null | tr -cd 'A-Za-z0-9_-'); "
+)
+
+
+def _foreign_guard(tag: Optional[str], answer: str) -> str:
+    """Stop the remote shell with ``answer`` when the directory is another attempt's."""
+    if not tag:
+        return ""
+    return (
+        _SH_TAG
+        + f'if [ -n "$T" ] && [ "$T" != {tag} ]; '
+        + f"then echo {STATUS_PREFIX}-{answer}; exit 0; fi; "
+    )
 
 DEFAULT_POLL_INTERVAL_SEC = 5.0
 # Grace between asking the JVM to stop and killing it outright.
@@ -120,6 +230,8 @@ class RunProgress:
     exit_code: Optional[int]
     output: str
     log_size: int
+    #: The attempt ``run.attempt`` names, or ``None`` when there is none.
+    attempt: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +248,10 @@ class RunOutcome:
     #: running in the container, so handing it to the next simulation would
     #: have two JVMs competing and silently corrupt the newcomer's timing.
     stopped: Optional[bool] = None
+    #: The directory now names another attempt. Nothing in it is this run's:
+    #: not its exit code, not its testlog — and nothing in it may be stopped
+    #: or cleared on this attempt's behalf.
+    foreign: bool = False
 
 
 # How many consecutive polls must report the process gone *and* no exit code
@@ -171,10 +287,13 @@ def build_launch_command(
     command: str,
     *,
     remote_dir: str,
+    attempt_id: Optional[str] = None,
     out_file: str = OUT_FILE,
     pid_file: str = PID_FILE,
     exit_file: str = EXIT_FILE,
     pgid_file: str = PGID_FILE,
+    attempt_file: str = ATTEMPT_FILE,
+    ident_file: str = IDENT_FILE,
 ) -> str:
     """Compose the shell that starts ``command`` detached and records it.
 
@@ -189,21 +308,32 @@ def build_launch_command(
     does nothing at all: verified on a container, ``kill -TERM -<pid>`` answers
     "No such process" and every child survives, while the same signal to the
     group takes them all.
+
+    Two more records say whose they are. ``run.attempt`` is written before
+    anything starts, so a pid of this launch is never visible without it;
+    ``run.ident`` — the boot and both start times — is written before
+    ``run.pid``, so a reader that sees the pid sees the identity complete.
     """
+    tag = attempt_tag(attempt_id)
     inner = (
-        f"echo $$ > {pgid_file}; "
-        f"{command} > {out_file} 2>&1 & "
-        f"echo $! > {pid_file}; "
-        f"wait $!; "
-        f"echo $? > {exit_file}"
+        _SH_START
+        + f"echo $$ > {pgid_file}; "
+        + f"{command} > {out_file} 2>&1 & "
+        + f"B=$(cat {BOOT_ID_PATH} 2>/dev/null); L=$(st $$); S=$(st $!); "
+        + f'echo "${{B:--}} ${{L:--}} ${{S:--}}" > {ident_file}; '
+        + f"echo $! > {pid_file}; "
+        + "wait $!; "
+        + f"echo $? > {exit_file}"
     )
     return (
         f"cd {shlex.quote(remote_dir)} && "
-        f"rm -f {out_file} {pid_file} {exit_file} {pgid_file} && "
+        f"rm -f {out_file} {pid_file} {exit_file} {pgid_file} "
+        f"{attempt_file} {ident_file} && "
+        + (f"printf '%s\\n' {tag} > {attempt_file} && " if tag else "")
         # The subshell is what lets sshd close the channel: without it the
         # launch call blocks for the whole run.
-        f"( setsid /bin/sh -c {shlex.quote(inner)} < /dev/null > /dev/null 2>&1 & ) & "
-        f"echo {STATUS_PREFIX}-launched"
+        + f"( setsid /bin/sh -c {shlex.quote(inner)} < /dev/null > /dev/null 2>&1 & ) & "
+        + f"echo {STATUS_PREFIX}-launched"
     )
 
 
@@ -216,34 +346,39 @@ def build_poll_command(
     exit_file: str = EXIT_FILE,
     max_chunk: int = 64 * 1024,
 ) -> str:
-    """One round trip that answers "finished? alive?" and returns new output.
+    """One round trip that answers "finished? alive? whose?" and returns new output.
 
     The status comes first on its own line, so only the first line is ever
     parsed and Cooja's output cannot be mistaken for it. Batched into a single
     command because, over a tunnel, round trips are the expensive part.
+
+    "Alive" is the guarded ``kill -0`` of the recorded pid, unless the
+    recorded identity proves that number now names another process. The
+    attempt that owns the directory travels in the same line, so a follower
+    notices the moment the directory stops being its own.
     """
     return (
         f"cd {shlex.quote(remote_dir)} && "
-        f"S=$([ -f {exit_file} ] && cat {exit_file} 2>/dev/null || echo -); "
-        f"P=$([ -f {pid_file} ] && cat {pid_file} 2>/dev/null || echo -); "
+        + _SH_IDENTITY
+        + f"S=$([ -f {exit_file} ] && cat {exit_file} 2>/dev/null || echo -); "
+        + f"P=$([ -f {pid_file} ] && cat {pid_file} 2>/dev/null || echo -); "
         # The -n guard matters: `kill -0 ''` and `[ -d /proc/ ]` both succeed.
-        f'A=$(if [ -n "$P" ] && [ "$P" != - ] && kill -0 "$P" 2>/dev/null; '
-        f'then echo 1; else echo 0; fi); '
-        f"N=$(wc -c < {out_file} 2>/dev/null || echo 0); "
-        f'echo "{STATUS_PREFIX} ${{S:--}} $A ${{N:-0}}"; '
-        f"tail -c +{offset} {out_file} 2>/dev/null | head -c {max_chunk}"
+        + 'A=$(if [ -n "$P" ] && [ "$P" != - ] && live "$P" "$RC"; '
+        + "then echo 1; else echo 0; fi); "
+        + f"N=$(wc -c < {out_file} 2>/dev/null || echo 0); "
+        + _SH_TAG
+        + f'echo "{STATUS_PREFIX} ${{S:--}} $A ${{N:-0}} ${{T:--}}"; '
+        + f"tail -c +{offset} {out_file} 2>/dev/null | head -c {max_chunk}"
     )
 
 
-def parse_poll_output(stdout: str) -> RunProgress:
-    """Split the status line from the log bytes that follow it."""
-    status_line, _, output = stdout.partition("\n")
-    match = _STATUS_RE.match(status_line.strip())
+def _parse_status_line(line: str) -> tuple[bool, Optional[int], bool, int, Optional[str]]:
+    """``(finished, exit_code, alive, bytes, attempt)`` from one status line."""
+    match = _STATUS_RE.match(line.strip())
     if match is None:
         raise DetachedRunError(
-            f"unexpected status line from the remote shell: {status_line[:120]!r}"
-        )
-    raw_exit, alive, size = match.groups()
+            f"unexpected status line from the remote shell: {line[:120]!r}")
+    raw_exit, alive, size, tag = match.groups()
     exit_code: Optional[int] = None
     finished = raw_exit != "-"
     if finished:
@@ -253,12 +388,21 @@ def parse_poll_output(stdout: str) -> RunProgress:
             # The file exists but holds something unexpected. Treat the run as
             # finished — it clearly ended — with an unknown status.
             log.warning("Exit file held %r, not a number", raw_exit)
+    attempt = tag if tag and tag != "-" else None
+    return finished, exit_code, alive == "1", int(size), attempt
+
+
+def parse_poll_output(stdout: str) -> RunProgress:
+    """Split the status line from the log bytes that follow it."""
+    status_line, _, output = stdout.partition("\n")
+    finished, exit_code, alive, size, attempt = _parse_status_line(status_line)
     return RunProgress(
         finished=finished,
-        alive=alive == "1",
+        alive=alive,
         exit_code=exit_code,
         output=output,
-        log_size=int(size),
+        log_size=size,
+        attempt=attempt,
     )
 
 
@@ -281,8 +425,14 @@ class DetachedRun:
         vanished_recheck_sec: float = VANISHED_RECHECK_SEC,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        attempt_id: Optional[str] = None,
     ):
+        """``attempt_id`` is the attempt this run belongs to. It is written to
+        ``run.attempt`` at launch and checked on every look: a directory that
+        names another attempt is never followed, collected or stopped as this
+        one. ``None`` — the synthetic path, older callers — skips the check."""
         self._transport = transport
+        self._tag = attempt_tag(attempt_id)
         self._remote_dir = remote_dir or getattr(
             getattr(transport, "plan", None), "remote_dir", ".")
         self._poll_interval = poll_interval_sec
@@ -297,6 +447,15 @@ class DetachedRun:
     def handle(self) -> Optional[RunHandle]:
         return self._handle
 
+    @property
+    def attempt_id(self) -> Optional[str]:
+        """The attempt this run belongs to, as it is written in ``run.attempt``."""
+        return self._tag
+
+    def is_foreign(self, recorded: Optional[str]) -> bool:
+        """Whether ``recorded`` (from ``run.attempt``) names another attempt."""
+        return is_foreign(recorded, self._tag)
+
     # ── starting ───────────────────────────────────────────────────────────
 
     def launch(self, command: str) -> RunHandle:
@@ -308,7 +467,8 @@ class DetachedRun:
         """
         try:
             result = self._transport.exec_command(
-                build_launch_command(command, remote_dir=self._remote_dir),
+                build_launch_command(
+                    command, remote_dir=self._remote_dir, attempt_id=self._tag),
                 timeout=self._exec_timeout,
             )
         except Exception as error:
@@ -371,16 +531,29 @@ class DetachedRun:
 
         The launch returns before the inner shell has necessarily written the
         file, so this is a short poll rather than a single read.
+
+        With an attempt, a pid counts only next to that attempt's tag. The
+        launch runs in the background — removing the previous run's files,
+        writing the tag, starting the work — so a read that overtakes it finds
+        the *previous* run's ``run.pid``, dead, and would record it as this
+        run's. The tag is written after the removal and before the start, so
+        when it is ours the pid beside it is ours too.
         """
         command = (
             f"cd {shlex.quote(self._remote_dir)} && "
-            f"cat {PID_FILE} 2>/dev/null || true"
+            f"P=$(cat {PID_FILE} 2>/dev/null); "
+            + _SH_TAG
+            + 'echo "${P:--} ${T:--}"'
         )
+        raw = ""
         for attempt in range(attempts):
             result = self._transport.exec_command(command, timeout=self._exec_timeout)
             raw = result.stdout.strip()
-            if raw.isdigit():
-                return int(raw)
+            fields = raw.split()
+            pid = fields[0] if fields else ""
+            tag = fields[1] if len(fields) > 1 and fields[1] != "-" else None
+            if pid.isdigit() and (self._tag is None or tag == self._tag):
+                return int(pid)
             if attempt < attempts - 1:
                 self._sleep(delay)
         raise DetachedRunError(
@@ -395,16 +568,35 @@ class DetachedRun:
         left — including when no group was ever recorded, which means the
         inner shell never reached its first statement and therefore started
         nothing.
+
+        With an attempt, the group is only this launch's if the directory
+        carries this attempt's tag, which the launch writes before it starts
+        anything. Another attempt's tag means ``run.pgid`` is someone else's,
+        and no tag means the launch never got as far as writing one — or has
+        not *yet*: it runs in the background. Neither can be confirmed as
+        stopped, so both answer false and the worker is held rather than
+        released. A leader number that now names another process means the
+        group is empty, and that number is not signalled.
         """
         grace = max(1, int(grace_sec))
+        tag_guard = ""
+        if self._tag:
+            tag_guard = (
+                _SH_TAG
+                + f'if [ -z "$T" ]; then echo {STATUS_PREFIX}-unknown; exit 0; fi; '
+                + f'if [ "$T" != {self._tag} ]; then echo {STATUS_PREFIX}-foreign; exit 0; fi; '
+            )
         command = (
             f"cd {shlex.quote(self._remote_dir)} 2>/dev/null; "
-            f"G=$(cat {PGID_FILE} 2>/dev/null); "
-            f'if [ -z "$G" ]; then echo {STATUS_PREFIX}-gone; exit 0; fi; '
-            f'kill -TERM -"$G" 2>/dev/null; sleep {grace}; '
-            f'kill -KILL -"$G" 2>/dev/null; sleep 1; '
-            f'if kill -0 -"$G" 2>/dev/null; '
-            f"then echo {STATUS_PREFIX}-alive; else echo {STATUS_PREFIX}-gone; fi"
+            + tag_guard
+            + _SH_IDENTITY
+            + f"G=$(cat {PGID_FILE} 2>/dev/null); "
+            + f'if [ -z "$G" ]; then echo {STATUS_PREFIX}-gone; exit 0; fi; '
+            + f'if other "$G" "$RL"; then echo {STATUS_PREFIX}-gone; exit 0; fi; '
+            + f'kill -TERM -"$G" 2>/dev/null; sleep {grace}; '
+            + 'kill -KILL -"$G" 2>/dev/null; sleep 1; '
+            + 'if kill -0 -"$G" 2>/dev/null; '
+            + f"then echo {STATUS_PREFIX}-alive; else echo {STATUS_PREFIX}-gone; fi"
         )
         try:
             result = self._transport.exec_command(
@@ -412,7 +604,17 @@ class DetachedRun:
         except Exception as error:
             log.warning("Could not stop the launched group: %s", error)
             return False
-        return f"{STATUS_PREFIX}-gone" in (result.stdout or "")
+        answer = result.stdout or ""
+        if f"{STATUS_PREFIX}-foreign" in answer:
+            log.error(
+                "%s names another attempt than %s; its process group is not "
+                "this launch's to stop", self._remote_dir, self._tag)
+        elif f"{STATUS_PREFIX}-unknown" in answer:
+            log.warning(
+                "%s carries no attempt tag; the launch for %s may not have "
+                "run yet, so nothing is assumed stopped", self._remote_dir,
+                self._tag)
+        return f"{STATUS_PREFIX}-gone" in answer
 
     # ── following ──────────────────────────────────────────────────────────
 
@@ -463,6 +665,24 @@ class DetachedRun:
                 continue
 
             self._note_reconnected(state)
+            if self.is_foreign(progress.attempt):
+                # Another attempt launched into this directory. Its pid, its
+                # exit code and its testlog are what this poll now reads, and
+                # following on would publish them as this run's result. Its
+                # output is not relayed either: it is not this run's log.
+                log.error(
+                    "%s now holds the run of attempt %s, not of %s; this run "
+                    "is no longer followed", self._remote_dir,
+                    progress.attempt, self._tag,
+                )
+                return RunOutcome(
+                    completed=False, foreign=True, elapsed_sec=elapsed,
+                    message=(
+                        f"the run directory now holds the run of attempt "
+                        f"{progress.attempt}, not this one's ({self._tag}); "
+                        "nothing in it was collected"
+                    ),
+                )
             if progress.output:
                 state.offset += len(progress.output.encode("utf-8", errors="ignore"))
                 if on_output is not None:
@@ -573,6 +793,14 @@ class DetachedRun:
         either way. A run launched before this file existed has no
         ``run.pgid``; the pid is then used as a fallback, which is the old
         behaviour and all that is available.
+
+        Nothing is signalled that is not provably this run's. A number whose
+        recorded start time (or boot) no longer matches has been handed to
+        another process — after a container restart that can be ``sshd`` —
+        and a leader number that changed hands also proves the group it led
+        is empty. A directory that names another attempt is not stopped at
+        all: the answer is false, so the worker is held for a person rather
+        than released on a guess.
         """
         if self._handle is None:
             return False
@@ -581,16 +809,29 @@ class DetachedRun:
         grace = max(1, int(grace_sec))
         command = (
             f"cd {quoted_dir} 2>/dev/null; "
+            + _foreign_guard(self._tag, "foreign")
+            + _SH_IDENTITY
+            + f"P={shlex.quote(str(pid))}; "
+            # The recorded start belongs to the pid in run.pid. For any other
+            # number there is nothing to compare, and kill -0 is all there is.
+            + f'[ "$(cat {PID_FILE} 2>/dev/null)" = "$P" ] || RC=-; '
             # The group if it was recorded, the pid if this run predates it.
-            f"G=$(cat {PGID_FILE} 2>/dev/null); "
-            f'[ -n "$G" ] || G={shlex.quote(str(pid))}; '
-            f'kill -TERM -"$G" 2>/dev/null || kill -TERM {pid} 2>/dev/null; '
-            f"sleep {grace}; "
-            f'kill -KILL -"$G" 2>/dev/null || kill -KILL {pid} 2>/dev/null; '
-            "sleep 1; "
+            + f"G=$(cat {PGID_FILE} 2>/dev/null); "
+            + 'if [ -n "$G" ] && other "$G" "$RL"; then G=-; fi; '
+            + 'if other "$P" "$RC"; then P=-; fi; '
+            + '[ -n "$G" ] || G=$P; '
+            + 'if [ "$G" = - ] && [ "$P" = - ]; '
+            + f"then echo {STATUS_PREFIX}-gone; exit 0; fi; "
+            + '[ "$G" = - ] || kill -TERM -"$G" 2>/dev/null; '
+            + '[ "$P" = - ] || kill -TERM "$P" 2>/dev/null; '
+            + f"sleep {grace}; "
+            + '[ "$G" = - ] || kill -KILL -"$G" 2>/dev/null; '
+            + '[ "$P" = - ] || kill -KILL "$P" 2>/dev/null; '
+            + "sleep 1; "
             # Report what survived, so the caller is not left guessing.
-            f'if kill -0 -"$G" 2>/dev/null || kill -0 {pid} 2>/dev/null; '
-            f"then echo {STATUS_PREFIX}-alive; else echo {STATUS_PREFIX}-gone; fi"
+            + 'if { [ "$G" != - ] && kill -0 -"$G" 2>/dev/null; } || '
+            + '{ [ "$P" != - ] && kill -0 "$P" 2>/dev/null; }; '
+            + f"then echo {STATUS_PREFIX}-alive; else echo {STATUS_PREFIX}-gone; fi"
         )
         try:
             result = self._transport.exec_command(
@@ -601,6 +842,12 @@ class DetachedRun:
 
         if f"{STATUS_PREFIX}-gone" in result.stdout:
             return True
+        if f"{STATUS_PREFIX}-foreign" in result.stdout:
+            log.error(
+                "Not stopping pid %s: %s now names another attempt than %s",
+                pid, self._remote_dir, self._tag,
+            )
+            return False
         log.warning(
             "Asked the run (pid %s) to stop, but something is still alive: %s",
             pid, result.stdout.strip()[:120] or "no answer",
@@ -632,6 +879,11 @@ class RunState:
     finished: bool
     exit_code: Optional[int] = None
     testlog_bytes: int = 0
+    #: The attempt ``run.attempt`` names, or ``None`` when there is none. A
+    #: caller that adopts or collects must compare it with its own attempt —
+    #: see :func:`is_foreign` — because everything else in this state
+    #: describes whatever run the directory holds, not necessarily its own.
+    attempt: Optional[str] = None
 
     @property
     def collectable(self) -> bool:
@@ -651,42 +903,38 @@ def build_inspect_command(
     exit_file: str = EXIT_FILE,
     testlog: str = "COOJA.testlog",
 ) -> str:
-    """One round trip that answers alive, finished, and what is left behind.
+    """One round trip that answers alive, finished, whose, and what is left behind.
 
     The guarded ``kill -0`` is the poll's: an empty or non-numeric value must
     read as dead, because ``kill -0 ''`` succeeds and would report a finished
-    run as alive.
+    run as alive. The recorded start time is compared only when ``pid`` is
+    the one ``run.pid`` holds — it is that process's — and otherwise the
+    answer is the plain ``kill -0`` it always was.
     """
     return (
         f"cd {shlex.quote(remote_dir)} 2>/dev/null; "
-        f'P={shlex.quote(str(pid))}; '
-        f'A=$(if [ -n "$P" ] && [ "$P" != - ] && kill -0 "$P" 2>/dev/null; '
-        f"then echo 1; else echo 0; fi); "
-        f"S=$([ -f {exit_file} ] && cat {exit_file} 2>/dev/null || echo -); "
-        f"N=$(wc -c < {testlog} 2>/dev/null || echo 0); "
-        f'echo "{STATUS_PREFIX} ${{S:--}} $A ${{N:-0}}"'
+        + _SH_IDENTITY
+        + f"P={shlex.quote(str(pid))}; "
+        + f'[ "$(cat {PID_FILE} 2>/dev/null)" = "$P" ] || RC=-; '
+        + 'A=$(if [ -n "$P" ] && [ "$P" != - ] && live "$P" "$RC"; '
+        + "then echo 1; else echo 0; fi); "
+        + f"S=$([ -f {exit_file} ] && cat {exit_file} 2>/dev/null || echo -); "
+        + f"N=$(wc -c < {testlog} 2>/dev/null || echo 0); "
+        + _SH_TAG
+        + f'echo "{STATUS_PREFIX} ${{S:--}} $A ${{N:-0}} ${{T:--}}"'
     )
 
 
 def parse_inspect_output(stdout: str) -> RunState:
     """Read the status line ``build_inspect_command`` prints."""
-    match = _STATUS_RE.match(stdout.strip().splitlines()[0].strip() if stdout.strip() else "")
-    if match is None:
-        raise DetachedRunError(
-            f"unexpected status line from the remote shell: {stdout[:120]!r}")
-    raw_exit, alive, size = match.groups()
-    exit_code: Optional[int] = None
-    finished = raw_exit != "-"
-    if finished:
-        try:
-            exit_code = int(raw_exit)
-        except ValueError:
-            log.warning("Exit file held %r, not a number", raw_exit)
+    first = stdout.strip().splitlines()[0] if stdout.strip() else ""
+    finished, exit_code, alive, size, attempt = _parse_status_line(first)
     return RunState(
-        alive=alive == "1",
+        alive=alive,
         finished=finished,
         exit_code=exit_code,
-        testlog_bytes=int(size),
+        testlog_bytes=size,
+        attempt=attempt,
     )
 
 
@@ -705,13 +953,17 @@ def build_live_check_command(*, remote_dir: str, pid_file: str = PID_FILE) -> st
     """One round trip: is the pid recorded in this directory still alive?
 
     The same guarded ``kill -0`` as everywhere: an empty or non-numeric value
-    must read as dead, because ``kill -0 ''`` succeeds.
+    must read as dead, because ``kill -0 ''`` succeeds. And the same identity
+    check: after a container restart the recorded number may belong to
+    another process — ``sshd`` among the first — which used to read as a live
+    run and hold the worker for good.
     """
     return (
         f"cd {shlex.quote(remote_dir)} 2>/dev/null; "
-        f"P=$(cat {pid_file} 2>/dev/null); "
-        f'if [ -n "$P" ] && [ "$P" != - ] && kill -0 "$P" 2>/dev/null; '
-        f"then echo {STATUS_PREFIX}-live; else echo {STATUS_PREFIX}-clear; fi"
+        + _SH_IDENTITY
+        + f"P=$(cat {pid_file} 2>/dev/null); "
+        + 'if [ -n "$P" ] && [ "$P" != - ] && live "$P" "$RC"; '
+        + f"then echo {STATUS_PREFIX}-live; else echo {STATUS_PREFIX}-clear; fi"
     )
 
 
@@ -763,15 +1015,19 @@ def build_dir_inspect_command(
     from ``run.pid`` instead of being supplied. That is the only question
     available when a launch lost its confirmation before the pid could be
     read — and "no pid recorded" is not the same as "nothing is running".
+    It is also the question to ask *after* a download: whose run the
+    directory holds now.
     """
     return (
         f"cd {shlex.quote(remote_dir)} 2>/dev/null; "
-        f"P=$(cat {pid_file} 2>/dev/null); "
-        f'A=$(if [ -n "$P" ] && [ "$P" != - ] && kill -0 "$P" 2>/dev/null; '
-        f"then echo 1; else echo 0; fi); "
-        f"S=$([ -f {exit_file} ] && cat {exit_file} 2>/dev/null || echo -); "
-        f"N=$(wc -c < {testlog} 2>/dev/null || echo 0); "
-        f'echo "{STATUS_PREFIX} ${{S:--}} $A ${{N:-0}}"'
+        + _SH_IDENTITY
+        + f"P=$(cat {pid_file} 2>/dev/null); "
+        + 'A=$(if [ -n "$P" ] && [ "$P" != - ] && live "$P" "$RC"; '
+        + "then echo 1; else echo 0; fi); "
+        + f"S=$([ -f {exit_file} ] && cat {exit_file} 2>/dev/null || echo -); "
+        + f"N=$(wc -c < {testlog} 2>/dev/null || echo 0); "
+        + _SH_TAG
+        + f'echo "{STATUS_PREFIX} ${{S:--}} $A ${{N:-0}} ${{T:--}}"'
     )
 
 

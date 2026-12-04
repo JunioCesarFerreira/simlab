@@ -1,3 +1,4 @@
+import pytest
 from bson import ObjectId
 
 from tests.conftest import EXP_ID, GEN_ID, sample_generation, sample_individual
@@ -86,31 +87,41 @@ class TestGetGeneration:
 
 # ── PATCH /{generation_id}/status ─────────────────────────────────────────────
 class TestUpdateGenerationStatus:
-    def test_success(self, client, mock_factory):
-        mock_factory.generation_repo.update.return_value = True
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Done"})
-        assert resp.status_code == 200
-        assert resp.json() is True
+    """No client may write a generation's status.
 
-    def test_not_modified(self, client, mock_factory):
-        mock_factory.generation_repo.update.return_value = False
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Done"})
-        assert resp.status_code == 200
-        assert resp.json() is False
+    It is decided from the generation's simulations. Set to Done, the engine
+    would evolve from whatever results existed; Cancelled is no terminal
+    state for the engine, which would then wait for ever.
+    """
 
-    def test_repo_error_returns_500(self, client, mock_factory):
-        mock_factory.generation_repo.update.side_effect = RuntimeError("db error")
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Done"})
-        assert resp.status_code == 500
+    def patch(self, client, status, generation_id=GEN_ID):
+        return client.patch(
+            f"{BASE}/{generation_id}/status", params={"new_status": status})
+
+    @pytest.mark.parametrize(
+        "status", ["Waiting", "Running", "Done", "Error", "Cancelled"])
+    def test_every_status_is_refused(self, client, mock_factory, status):
+        resp = self.patch(client, status)
+
+        assert resp.status_code == 422
+        assert "no status" in resp.json()["detail"]
+        mock_factory.generation_repo.update.assert_not_called()
+
+    def test_an_invalid_id_is_400_not_500(self, client, mock_factory):
+        # `ObjectId("not-an-id")` used to raise inside the generic handler.
+        resp = self.patch(client, "Done", generation_id="not-an-id")
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Invalid generation_id"
+
+    def test_an_unknown_status_is_refused(self, client, mock_factory):
+        resp = self.patch(client, "Finished")
+        assert resp.status_code == 422
+        assert "Invalid status" in resp.json()["detail"]
+        mock_factory.generation_repo.update.assert_not_called()
 
 
 # ── R19: the evidence travels with the objectives ──────────────────────────
-
-    def test_an_unknown_status_is_refused(self, client, mock_factory):
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Finished"})
-        assert resp.status_code == 422
-        mock_factory.generation_repo.update.assert_not_called()
-
 
 class TestCompletenessIsPublished:
     """An objective vector alone cannot be read.

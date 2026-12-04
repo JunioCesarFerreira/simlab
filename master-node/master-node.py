@@ -32,6 +32,7 @@ from lib.recovery import reconcile_occupied_resources
 from lib.scheduler import (
     CollectionFailed,
     Dispatcher,
+    ForeignRun,
     LostOwnership,
     RunFailed,
     RunReport,
@@ -372,6 +373,12 @@ def _resume_outcome(
             f"could not ask {where} what became of the resumed run: {error}"
         ) from error
 
+    if runner.is_foreign(state.attempt):
+        # The directory was taken over: its pid, exit code and testlog are
+        # another attempt's, and adopting them would publish that run's
+        # result under this simulation.
+        raise ForeignRun(_foreign_message(where, state.attempt, runner))
+
     if not state.alive:
         log.info(
             "[%s] The resumed run for %s is no longer executing "
@@ -418,9 +425,47 @@ def _leftover_result(
     except Exception as error:
         log.warning("[%s] Could not look for a leftover result: %s", where, error)
         return None
+    if runner.is_foreign(state.attempt):
+        raise ForeignRun(_foreign_message(where, state.attempt, runner))
     if not state.collectable:
         return None
     return state.testlog_bytes
+
+
+def _foreign_message(where: str, found: str | None, runner: DetachedRun) -> str:
+    return (
+        f"the run directory on {where} holds the run of attempt {found}, not "
+        f"this one's ({runner.attempt_id}); nothing in it was collected, and "
+        "the worker is held until the container is clear"
+    )
+
+
+def _confirm_result_is_ours(
+    transport: SSHTransport, runner: DetachedRun, where: str
+) -> None:
+    """After the download, ask whose run the directory holds.
+
+    The testlog was read under a fixed name, in a directory every attempt on
+    this worker shares. Another attempt launching there writes its tag
+    *before* its run creates a new testlog, so a directory that still names
+    this attempt once the bytes are here means the bytes are this run's.
+    Checked after rather than before, because before leaves the download
+    itself uncovered.
+
+    A failure to ask is a failed download: the collection is repeated over a
+    new session, and the question with it.
+    """
+    if runner.attempt_id is None:
+        return
+    try:
+        state = inspect_dir(transport, remote_dir=transport.plan.remote_dir)
+    except Exception as error:
+        raise CollectionFailed(
+            f"could not confirm whose result was downloaded: {error}",
+            pid=_detached_pid(runner), stage="download",
+        ) from error
+    if runner.is_foreign(state.attempt):
+        raise ForeignRun(_foreign_message(where, state.attempt, runner))
 
 
 def run_cooja_simulation(
@@ -448,7 +493,10 @@ def run_cooja_simulation(
     this is one function with one branch rather than two that drift apart.
 
     ``attempt_id`` identifies the placement; it is passed on to the callback
-    that promotes the container, which is where a takeover is detected.
+    that promotes the container, which is where a takeover is detected. It is
+    also written to ``run.attempt`` at launch, and whatever is collected —
+    following, resuming, after the download — is collected only while the
+    directory still names it: ``ForeignRun`` otherwise.
 
     **This function does not write the simulation's state.** It returns a
     ``RunReport`` with what it produced, or raises: ``RunFailed`` for a run
@@ -463,7 +511,9 @@ def run_cooja_simulation(
     log_path = f"{SET.local_log_dir}/sim_{sim_oid}.log"
     csv_path = f"{SET.local_log_dir}/sim_{sim_oid}.csv"
     try:
-        runner = DetachedRun(transport, poll_interval_sec=SET.run_poll_interval_sec)
+        runner = DetachedRun(
+            transport, poll_interval_sec=SET.run_poll_interval_sec,
+            attempt_id=attempt_id)
         # Nothing below catches anything but its own business: a blanket
         # `except Exception` here is what hid the control exceptions from the
         # caller and made its quarantine and re-queue unreachable.
@@ -512,6 +562,11 @@ def run_cooja_simulation(
                 on_output=lambda text: log.info(
                     "[cooja][%s] %s", where, text.rstrip()),
             )
+
+        if outcome.foreign:
+            # Nothing may be collected, stopped or cleared on this attempt's
+            # behalf. The simulation is failed and the worker held.
+            raise ForeignRun(outcome.message)
 
         confirmed = True
         if not outcome.completed:
@@ -566,6 +621,7 @@ def run_cooja_simulation(
                 pid=_detached_pid(runner),
                 stage="download",
             ) from error
+        _confirm_result_is_ours(transport, runner, where)
 
         # Each stage of the collection fails differently, and conflating them
         # is what made "the download dropped" indistinguishable from "GridFS

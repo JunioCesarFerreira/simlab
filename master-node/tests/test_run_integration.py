@@ -18,6 +18,7 @@ of an SSH connection.
 """
 import dataclasses
 import importlib.util
+import re
 import sys
 import threading
 import time
@@ -88,6 +89,9 @@ class ScriptedContainer:
         fail_on: Optional[str] = None,
         fail_open_at: tuple[int, ...] = (),
         launch_ok: bool = True,
+        attempt: Optional[str] = ATTEMPT,
+        takeover: Optional[str] = None,
+        takeover_on: str = "",
     ):
         self.pid = pid
         self.pid_readable = pid_readable
@@ -108,6 +112,16 @@ class ScriptedContainer:
         #: The remote shell answering "no". Distinct from losing contact:
         #: nothing started, so this is an ordinary start-up failure.
         self.launch_ok = launch_ok
+        #: What `run.attempt` holds: the attempt whose run the directory is.
+        #: ``None`` is a directory written before attempts were recorded.
+        self.attempt = attempt
+        #: Another attempt launching into this directory, at the first
+        #: `poll` or right after the `fetch` — the two moments a follower can
+        #: be overtaken.
+        self.takeover = takeover
+        self.takeover_on = takeover_on
+        #: Commands and fetches in the order they happened.
+        self.events: list[str] = []
 
         self.commands: list[str] = []
         self.fetches = 0
@@ -126,12 +140,16 @@ class ScriptedContainer:
 
     def exec_command(self, command: str, timeout=None) -> ExecResult:
         self.commands.append(command)
+        self.events.append(command)
         if self.fail_on and self.fail_on in command:
             raise TransportError("contact lost")
+        if self.takeover_on == "poll" and "tail -c +" in command:
+            self.attempt = self.takeover
         status = (
             f"{STATUS_PREFIX} "
             f"{'-' if self.exit_code is None else self.exit_code} "
-            f"{1 if self.alive else 0} {len(self.testlog)}"
+            f"{1 if self.alive else 0} {len(self.testlog)} "
+            f"{self.attempt or '-'}"
         )
 
         if f"{STATUS_PREFIX}-launched" in command:
@@ -159,8 +177,14 @@ class ScriptedContainer:
             return ExecResult(0, status, "")
         if f"cat {PID_FILE}" in command or f"cat {PGID_FILE}" in command:
             return ExecResult(
-                0, f"{self.pid}\n" if self.pid_readable else "", "")
+                0, f"{self.pid} {self.attempt or '-'}\n"
+                if self.pid_readable else "", "")
         if "cp -f COOJA.testlog" in command:
+            # The copy's tag guard, answered as the shell would: a directory
+            # that names another attempt is not copied under this one's name.
+            guard = re.search(r'\[ "\$T" != (\S+) \]', command)
+            if guard and self.attempt and self.attempt != guard.group(1):
+                return ExecResult(0, "foreign", "")
             if not self.testlog:
                 return ExecResult(1, "", "")
             self.preserved.append(command)
@@ -171,9 +195,12 @@ class ScriptedContainer:
 
     def get_file(self, remote: str, local: str) -> None:
         self.fetches += 1
+        self.events.append(f"fetch {remote}")
         if self.fetches <= self.fetch_failures:
             raise OSError("session dropped")
         Path(local).write_text(self.testlog)
+        if self.takeover_on == "fetch":
+            self.attempt = self.takeover
 
     def put_files(self, local, remote) -> None:
         self.uploads.append((tuple(local), tuple(remote)))
@@ -936,3 +963,151 @@ class TestTheOccupancyIsMeasuredOnTheRealPath:
 
         mongo.simulation_repo.mark_done.assert_called_once()
         mongo.resource_repo.release.assert_called()
+
+
+# ── Whose result: the attempt tag on the real path ──────────────────────────
+
+class TestTheResultIsThisAttemptsOrNothing:
+    """The run directory is shared; ``run.attempt`` says whose run is in it.
+
+    A follower that kept reading the directory after another attempt launched
+    into it would publish that attempt's exit code and testlog as its own —
+    another simulation's metrics under this one's individual. Every path that
+    collects therefore stops at a directory that names another attempt: the
+    simulation is failed (its own result is not there), and the worker is
+    held, with nothing stopped and nothing cleared on its behalf.
+    """
+
+    def assert_held_and_failed(self, mongo, container):
+        mongo.simulation_repo.mark_done.assert_not_called()
+        mongo.simulation_repo.mark_error.assert_called_once()
+        assert "attempt-B" in mongo.simulation_repo.mark_error.call_args.args[1]
+        mongo.resource_repo.quarantine.assert_called_once()
+        held = mongo.resource_repo.quarantine.call_args.kwargs["held_for"]
+        assert held["kind"] == "termination_unknown"
+        mongo.resource_repo.release.assert_not_called()
+        assert container.terminations == 0, "another attempt's run was signalled"
+
+    def test_a_directory_taken_over_during_the_run(self, wire):
+        container = ScriptedContainer(
+            alive=False, exit_code=0, takeover="attempt-B", takeover_on="poll")
+        runner, mongo = wire(container)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        self.assert_held_and_failed(mongo, container)
+        assert container.fetches == 0
+        # Only the defensive cleanup before the upload; none after.
+        assert len(container.cleanups) == 1
+
+    def test_a_directory_taken_over_during_the_download(self, wire):
+        """The window between "finished" and "downloaded": the tag is asked
+        again once the bytes are here, and they are discarded if it changed."""
+        container = ScriptedContainer(
+            alive=False, exit_code=0, takeover="attempt-B", takeover_on="fetch")
+        runner, mongo = wire(container)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        self.assert_held_and_failed(mongo, container)
+        assert container.fetches == 1
+        mongo.fs_handler.upload_file.assert_not_called()
+
+    def test_the_tag_is_asked_after_the_download(self, wire):
+        container = ScriptedContainer(alive=False, exit_code=0)
+        runner, mongo = wire(container)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        mongo.simulation_repo.mark_done.assert_called_once()
+        fetched = container.events.index("fetch COOJA.testlog")
+        assert any("wc -c < COOJA.testlog" in event
+                   for event in container.events[fetched + 1:])
+
+    def test_a_resumed_run_in_a_directory_of_another_attempt(self, wire):
+        container = ScriptedContainer(alive=False, exit_code=0, attempt="attempt-B")
+        runner, mongo = wire(container)
+
+        runner.resume(sim(), HOST, RESOURCE, ATTEMPT, 4242)
+
+        self.assert_held_and_failed(mongo, container)
+        assert container.fetches == 0
+
+    def test_a_directory_with_no_tag_is_collected_as_before(self, wire):
+        """Runs launched before the tag existed still have to be collected."""
+        container = ScriptedContainer(alive=False, exit_code=0, attempt=None)
+        runner, mongo = wire(container)
+
+        runner.resume(sim(), HOST, RESOURCE, ATTEMPT, 4242)
+
+        mongo.simulation_repo.mark_done.assert_called_once()
+
+    def test_no_copy_is_kept_of_another_attempts_testlog(self, wire):
+        """The preserved copy is named after this attempt, so it may only
+        hold this attempt's bytes."""
+        container = ScriptedContainer(fetch_failures=5)
+        runner, _ = wire(container)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        assert container.preserved, "the testlog was not copied aside"
+        guard = container.preserved[0]
+        assert f'[ "$T" != {ATTEMPT} ]' in guard
+        assert guard.index("$T") < guard.index("cp -f COOJA.testlog")
+
+
+class TestTheRetryIsSettledLikeTheFirstCollection:
+    """A control outcome met by the collection retry is settled, not lost.
+
+    The retry runs inside the handler of the first collection failure. What it
+    raised from there — ``TerminationUnconfirmed``, ``LostOwnership``,
+    ``ResultNotRecorded`` — reached none of the handlers after it: the
+    simulation was not marked, the worker was not held, the release in
+    ``finally`` handed it back to the pool, and the exception ended the
+    thread.
+    """
+
+    def test_a_directory_taken_over_before_the_retry(self, wire):
+        class TakenOverWhileDropped(ScriptedContainer):
+            def get_file(self, remote, local):
+                if self.fetches == 0:
+                    self.attempt = "attempt-B"
+                super().get_file(remote, local)
+
+        container = TakenOverWhileDropped(alive=False, exit_code=0, fetch_failures=1)
+        runner, mongo = wire(container)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)      # does not raise
+
+        mongo.simulation_repo.mark_done.assert_not_called()
+        mongo.simulation_repo.mark_error.assert_called_once()
+        mongo.resource_repo.quarantine.assert_called_once()
+        mongo.resource_repo.release.assert_not_called()
+        assert not container.preserved, "another attempt's testlog was kept as ours"
+
+    def test_an_unanswered_question_during_the_retry_holds_the_worker(self, wire):
+        # The second session cannot ask what became of the run.
+        container = ScriptedContainer(
+            alive=False, exit_code=0, fetch_failures=1,
+            fail_on="wc -c < COOJA.testlog")
+        runner, mongo = wire(container)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        mongo.simulation_repo.mark_error.assert_called_once()
+        mongo.resource_repo.quarantine.assert_called_once()
+        assert (mongo.resource_repo.quarantine.call_args.kwargs["held_for"]["kind"]
+                == "termination_unknown")
+        mongo.resource_repo.release.assert_not_called()
+
+    def test_a_publication_refused_during_the_retry_re_queues(self, wire):
+        container = ScriptedContainer(alive=False, exit_code=0, fetch_failures=1)
+        runner, mongo = wire(container, mark_done=False)
+
+        runner.run(sim(), HOST, RESOURCE, ATTEMPT)
+
+        mongo.simulation_repo.requeue.assert_called_once()
+        mongo.resource_repo.quarantine.assert_not_called()
+        # Ownership was lost and nothing was left running: the ordinary
+        # release, guarded by the attempt, finds nothing of ours to give back.
+        mongo.resource_repo.release.assert_called_once()

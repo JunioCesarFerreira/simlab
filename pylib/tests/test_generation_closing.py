@@ -642,6 +642,24 @@ class TestOneResultPerSeedInTheAggregation:
 
         assert means["ind-a"]["latency"] == 15.0
 
+    def test_documents_with_and_without_a_seed_are_counted_apart(self, repo_and_sims):
+        """A legacy document is kept on its own, never folded into a seed —
+        and a seed stored as ``2`` or ``2.0`` is still one seed, the unit the
+        completeness record counts in."""
+        from datetime import datetime, timezone
+
+        early = datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc)
+        late = datetime(2026, 10, 16, 11, 0, tzinfo=timezone.utc)
+        means = self._mean(repo_and_sims, [
+            {"individual_id": "ind-a", "network_metrics": {"latency": 10.0}},
+            {"individual_id": "ind-a", "random_seed": 2,
+             "network_metrics": {"latency": 99.0}, "end_time": early},
+            {"individual_id": "ind-a", "random_seed": 2.0,
+             "network_metrics": {"latency": 20.0}, "end_time": late},
+        ])
+
+        assert means["ind-a"]["latency"] == 15.0
+
     def test_distinct_seeds_are_all_counted(self, repo_and_sims):
         means = self._mean(repo_and_sims, [
             {"individual_id": "ind-a", "random_seed": 1,
