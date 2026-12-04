@@ -110,11 +110,11 @@ kept in `option_keys`, so the resolution stays auditable.
 | `GET /experiments/{id}/firmware` | The snapshot alone. `404` when the run has none. |
 | `GET /experiments/{id}/firmware/files/{file_id}/content` | Raw text of one file, scoped to this experiment's snapshot. |
 | `GET /files/experiments/{id}/firmware/zip` | Every captured file as `{repository}/{file}`, plus a `MANIFEST.json` with ids and digests. |
-
-The three take `?run=K` to read an archived run's snapshot instead of the
-current one; `404` for a run that does not exist. Each archived run's snapshot
-is also in `runs[].firmware_snapshot` of `GET /experiments/{id}`.
 | `GET /files/{file_id}/as/{ext}` | Generic download of a single copy. |
+
+The first three firmware routes take `?run=K` to read an archived run's snapshot
+instead of the current one; `404` for a run that does not exist. Each archived
+run's snapshot is also in `runs[].firmware_snapshot` of `GET /experiments/{id}`.
 
 ## GUI
 
