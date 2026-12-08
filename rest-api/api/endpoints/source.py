@@ -1,5 +1,6 @@
 import os
 from tempfile import NamedTemporaryFile
+from typing import Any, Callable
 from zipfile import ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -7,11 +8,42 @@ from fastapi.responses import FileResponse, PlainTextResponse
 
 from pylib.db import MongoRepository
 from pylib.db.models import SourceFile
+from pylib.firmware_contract import MANIFEST_FILE, ManifestError, parse_manifest
 from api.dependencies import get_factory
 from api.domain.source import SourceRepositoryDto
 from api.mappers.source import source_repository_from_mongo
 
 router = APIRouter()
+
+
+def manifest_fields(source_files: list[Any], read: Callable[[str], bytes]) -> dict[str, Any]:
+    """What a repository's files say about its metrics, as stored on it.
+
+    ``{"manifest": ...}`` when the repository has one valid manifest,
+    ``{"manifest_error": ...}`` when it is unreadable, invalid or doubled,
+    ``{}`` when it has none. Read whenever the files change, so choosing a
+    firmware never has to open GridFS.
+    """
+    named = [f for f in source_files or [] if f.get("file_name") == MANIFEST_FILE]
+    if not named:
+        return {}
+    if len(named) > 1:
+        return {"manifest_error": f"{len(named)} files are named {MANIFEST_FILE}; keep one"}
+    try:
+        raw = read(str(named[0].get("id")))
+    except Exception as error:
+        return {"manifest_error": f"{MANIFEST_FILE} could not be read: {error}"}
+    try:
+        return {"manifest": parse_manifest(raw)}
+    except ManifestError as error:
+        return {"manifest_error": f"{MANIFEST_FILE}: {error}"}
+
+
+def _refresh_manifest(factory: MongoRepository, repository_id: str) -> None:
+    doc = factory.source_repo.get_by_id(repository_id)
+    if doc:
+        factory.source_repo.set_manifest(repository_id, manifest_fields(
+            doc.get("source_files") or [], factory.fs_handler.read_file_content))
 
 
 @router.get("/", response_model=list[SourceRepositoryDto])
@@ -49,14 +81,17 @@ async def create_source_repository(
 ) -> str:
     """Create a source repository and upload its files to GridFS. Returns the repository_id."""
     source_files: list[SourceFile] = []
+    contents: dict[str, bytes] = {}
     try:
         for upload in files:
+            data = await upload.read()
             with NamedTemporaryFile(delete=False) as tmp:
-                tmp.write(await upload.read())
+                tmp.write(data)
                 tmp.flush()
                 tmp_path = tmp.name
             file_id = factory.fs_handler.upload_file(tmp_path, name=upload.filename)
             source_files.append({"id": str(file_id), "file_name": upload.filename or ""})
+            contents[str(file_id)] = data
             os.remove(tmp_path)
 
         inserted_id = factory.source_repo.insert({
@@ -64,6 +99,8 @@ async def create_source_repository(
             "name": name,
             "description": description,
             "source_files": source_files,
+            # Read from the upload itself: nothing has to come back from GridFS.
+            **manifest_fields(source_files, contents.__getitem__),
         })
         return str(inserted_id)
     except Exception as e:
@@ -112,7 +149,29 @@ async def add_files_to_repository(
             )
             os.remove(tmp_path)
 
+        _refresh_manifest(factory, repository_id)
         return True
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{repository_id}/manifest", response_model=SourceRepositoryDto)
+def refresh_manifest(
+    repository_id: str,
+    factory: MongoRepository = Depends(get_factory)
+) -> SourceRepositoryDto:
+    """Read the repository's manifest again, and return the repository.
+
+    The manifest is read whenever files are added or removed through this
+    API; this is for a repository whose files changed some other way.
+    """
+    try:
+        if not factory.source_repo.get_by_id(repository_id):
+            raise HTTPException(status_code=404, detail="Source repository not found")
+        _refresh_manifest(factory, repository_id)
+        return source_repository_from_mongo(factory.source_repo.get_by_id(repository_id))
     except HTTPException:
         raise
     except Exception as e:
@@ -166,6 +225,7 @@ def remove_file_from_repository(
         except Exception:
             pass  # GridFS cleanup failure is non-fatal; doc reference already removed
 
+        _refresh_manifest(factory, repository_id)
         return True
     except HTTPException:
         raise

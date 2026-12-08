@@ -16,6 +16,8 @@ def source_repository_from_mongo(doc: dict) -> SourceRepositoryDto:
         "name": d.get("name", ""),
         "description": d.get("description", ""),
         "source_files": source_files,
+        "manifest": d.get("manifest") or None,
+        "manifest_error": d.get("manifest_error") or None,
     }
 
 

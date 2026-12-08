@@ -33,6 +33,19 @@ class SourceRepositoryAccess:
             )
             return result.modified_count > 0
 
+    def set_manifest(self, repository_id: str, fields: dict[str, Any]) -> bool:
+        """Store what the repository's manifest says: ``{"manifest": ...}``,
+        ``{"manifest_error": ...}`` or ``{}`` for none. The other is removed."""
+        unset = {k: "" for k in ("manifest", "manifest_error") if k not in fields}
+        update: dict[str, Any] = {}
+        if fields:
+            update["$set"] = fields
+        if unset:
+            update["$unset"] = unset
+        with self.connection.connect() as db:
+            result = db["sources"].update_one({"_id": ObjectId(repository_id)}, update)
+            return result.matched_count > 0
+
     def append_source_file(self, repository_id: str, new_source_file: SourceFile) -> bool:
         with self.connection.connect() as db:
             result = db["sources"].update_one(
