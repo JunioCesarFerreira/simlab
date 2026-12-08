@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # pip install requests
+import json
 import os
 import sys
 
@@ -29,6 +30,8 @@ API_URL = f"{API_BASE}/sources/"
 API_KEY = os.getenv("SIMLAB_API_KEY", "simlab-api-key42")  # keep in sync with SIMLAB_API_KEY in .env
 # The rpl-udp-* directories sit next to this script: it runs from any directory.
 FIRMWARE_DIR = Path(__file__).resolve().parent
+# What each firmware prints; uploaded with its sources (docs/markdown/FIRMWARE_MANIFEST.md).
+MANIFEST_FILE = "simlab-metrics.json"
 
 # ============================================================
 # Helpers
@@ -126,6 +129,15 @@ def main():
     for name in names:
         if not (FIRMWARE_DIR / name).exists():
             raise RuntimeError(f"Directory {name} not found")
+        # SimLab offers a firmware only through its manifest; the API checks
+        # its content, this only that it is there and is JSON.
+        manifest = FIRMWARE_DIR / name / MANIFEST_FILE
+        if not manifest.is_file():
+            raise RuntimeError(f"{name} has no {MANIFEST_FILE}: SimLab would not offer it")
+        try:
+            json.loads(manifest.read_text())
+        except ValueError as error:
+            raise RuntimeError(f"{name}/{MANIFEST_FILE} is not valid JSON: {error}")
 
     for name in names:
         create_repository(

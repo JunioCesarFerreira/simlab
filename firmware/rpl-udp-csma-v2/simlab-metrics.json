@@ -1,0 +1,120 @@
+{
+  "manifest_version": 1,
+  "contract": "rpl-udp-report/2",
+  "mac": "csma",
+  "description": "Firmware v2: one-way latency, cumulative counters, energy in mJ with the interval it covers (docs/markdown/FIRMWARE_METRICS.md).",
+  "roles": {
+    "node": "node",
+    "time": "root_time_now",
+    "hops": "hops"
+  },
+  "time_unit": "ms",
+  "columns": [
+    "node",
+    "fw_version",
+    "cpu_energy_mj",
+    "lpm_energy_mj",
+    "radio_tx_energy_mj",
+    "radio_rx_energy_mj",
+    "total_energy_mj",
+    "energy_time_ms",
+    "tx_time_ms",
+    "rx_time_ms",
+    "total_sent",
+    "bytes_tx",
+    "latency",
+    "hops",
+    "lqi",
+    "rssi",
+    "server_received",
+    "server_bytes_rx",
+    "reports_lost",
+    "root_time_now"
+  ],
+  "metrics": [
+    {
+      "name": "cpu_energy_mj",
+      "kind": "sum_all",
+      "column": "cpu_energy_mj"
+    },
+    {
+      "name": "lpm_energy_mj",
+      "kind": "sum_all",
+      "column": "lpm_energy_mj"
+    },
+    {
+      "name": "radio_tx_energy_mj",
+      "kind": "sum_all",
+      "column": "radio_tx_energy_mj"
+    },
+    {
+      "name": "radio_rx_energy_mj",
+      "kind": "sum_all",
+      "column": "radio_rx_energy_mj"
+    },
+    {
+      "name": "total_sent",
+      "kind": "sum_max",
+      "column": "total_sent"
+    },
+    {
+      "name": "bytes_tx",
+      "kind": "sum_max",
+      "column": "bytes_tx"
+    },
+    {
+      "name": "server_bytes_rx",
+      "kind": "sum_max",
+      "column": "server_bytes_rx"
+    },
+    {
+      "name": "hops",
+      "kind": "mean",
+      "column": "hops"
+    },
+    {
+      "name": "latency",
+      "kind": "median",
+      "column": "latency"
+    },
+    {
+      "name": "latency_mean",
+      "kind": "mean",
+      "column": "latency"
+    },
+    {
+      "name": "latency_p95",
+      "kind": "quantile",
+      "column": "latency",
+      "q": 0.95
+    },
+    {
+      "name": "energy",
+      "kind": "sum_all",
+      "column": "total_energy_mj"
+    },
+    {
+      "name": "power_mw",
+      "kind": "ratio_sum",
+      "column": "total_energy_mj",
+      "denominator": "energy_time_ms",
+      "scale": 1000
+    },
+    {
+      "name": "throughput",
+      "kind": "sum_max",
+      "column": "server_received"
+    },
+    {
+      "name": "delivery_ratio",
+      "kind": "ratio_sum_max",
+      "column": "server_received",
+      "denominator": "total_sent"
+    },
+    {
+      "name": "node_coverage",
+      "kind": "node_coverage",
+      "column": "node"
+    }
+  ]
+}

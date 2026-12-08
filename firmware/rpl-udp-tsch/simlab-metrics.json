@@ -1,0 +1,122 @@
+{
+  "manifest_version": 1,
+  "contract": "rpl-udp-report/1",
+  "mac": "tsch",
+  "description": "Firmware v1: the conversion the finished experiments and the papers used, with server_sent reading its own column. Several v1 metrics do not measure what their names say (docs/markdown/FIRMWARE_METRICS.md, section 7).",
+  "roles": {
+    "node": "node",
+    "time": "root_time_now",
+    "hops": "hops"
+  },
+  "time_unit": "ms",
+  "columns": [
+    "node",
+    "cpu_energy_mj",
+    "lpm_energy_mj",
+    "radio_tx_energy_mj",
+    "radio_rx_energy_mj",
+    "total_energy_mj",
+    "node_time",
+    "total_sent",
+    "total_received",
+    "bytes_tx",
+    "bytes_rx",
+    "r2n_latency",
+    "lqi",
+    "rssi",
+    "server_sent",
+    "server_received",
+    "server_bytes_rx",
+    "n2r_latency",
+    "hops",
+    "rtt_latency",
+    "root_time_now"
+  ],
+  "metrics": [
+    {
+      "name": "cpu_energy_mj",
+      "kind": "sum_all",
+      "column": "cpu_energy_mj"
+    },
+    {
+      "name": "lpm_energy_mj",
+      "kind": "sum_all",
+      "column": "lpm_energy_mj"
+    },
+    {
+      "name": "radio_tx_energy_mj",
+      "kind": "sum_all",
+      "column": "radio_tx_energy_mj"
+    },
+    {
+      "name": "radio_rx_energy_mj",
+      "kind": "sum_all",
+      "column": "radio_rx_energy_mj"
+    },
+    {
+      "name": "total_sent",
+      "kind": "sum_last_minus_first",
+      "column": "total_sent"
+    },
+    {
+      "name": "total_received",
+      "kind": "sum_last_minus_first",
+      "column": "total_received"
+    },
+    {
+      "name": "server_sent",
+      "kind": "sum_last_minus_first",
+      "column": "server_sent"
+    },
+    {
+      "name": "bytes_tx",
+      "kind": "sum_last_minus_first",
+      "column": "bytes_tx"
+    },
+    {
+      "name": "bytes_rx",
+      "kind": "sum_last_minus_first",
+      "column": "bytes_rx"
+    },
+    {
+      "name": "server_bytes_rx",
+      "kind": "sum_last_minus_first",
+      "column": "server_bytes_rx"
+    },
+    {
+      "name": "r2n_latency",
+      "kind": "mean",
+      "column": "r2n_latency"
+    },
+    {
+      "name": "n2r_latency",
+      "kind": "mean",
+      "column": "n2r_latency"
+    },
+    {
+      "name": "hops",
+      "kind": "mean",
+      "column": "hops"
+    },
+    {
+      "name": "rtt_latency",
+      "kind": "mean",
+      "column": "rtt_latency"
+    },
+    {
+      "name": "latency",
+      "kind": "mean",
+      "column": "rtt_latency"
+    },
+    {
+      "name": "energy",
+      "kind": "sum_all",
+      "column": "total_energy_mj"
+    },
+    {
+      "name": "throughput",
+      "kind": "sum_last_minus_first",
+      "column": "server_received"
+    }
+  ]
+}
