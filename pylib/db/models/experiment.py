@@ -121,6 +121,10 @@ class FirmwareRepositorySnapshot(TypedDict, total=False):
     description: str
     files: list[FirmwareFile]
     missing_files: list[FirmwareFile]  # referenced but absent from GridFS
+    # The manifest's contract and MAC at start; absent for a repository that
+    # had no valid manifest (only runs from before the manifests).
+    contract: str
+    mac: str
 
 
 class FirmwareSnapshot(TypedDict, total=False):

@@ -98,6 +98,7 @@ def firmware_snapshot_from_mongo(fw: Optional[dict]) -> Optional[FirmwareSnapsho
             "missing_files": [
                 _firmware_file_from_mongo(f) for f in (repo.get("missing_files") or [])
             ],
+            **{k: str(repo[k]) for k in ("contract", "mac") if repo.get(k)},
         })
     dto: FirmwareSnapshotDto = {
         "status": fw.get("status", ""),

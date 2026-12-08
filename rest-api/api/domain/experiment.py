@@ -76,6 +76,8 @@ class FirmwareRepositorySnapshotDto(TypedDict, total=False):
     description: str
     files: list[FirmwareFileDto]
     missing_files: list[FirmwareFileDto]
+    contract: str
+    mac: str
 
 
 class FirmwareSnapshotDto(TypedDict, total=False):

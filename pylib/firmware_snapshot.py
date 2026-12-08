@@ -170,6 +170,14 @@ def _capture_repository(
 
     entry["name"] = str(doc.get("name") or "")
     entry["description"] = str(doc.get("description") or "")
+    # The manifest file itself is copied with the others; the contract and
+    # MAC are kept here too, so the record says which metrics the run had
+    # without opening the copy.
+    manifest = doc.get("manifest")
+    if isinstance(manifest, dict):
+        for key in ("contract", "mac"):
+            if manifest.get(key):
+                entry[key] = str(manifest[key])
 
     degraded = False
     for source_file in doc.get("source_files") or []:

@@ -1143,6 +1143,18 @@ class TestGetExperimentFirmware:
         assert repo["files"][0]["file_id"] == FW_FILE_ID
         assert repo["files"][0]["sha256"] == "a" * 64
 
+    def test_the_contract_of_the_firmware_is_returned(self, client, mock_factory):
+        snapshot = sample_firmware_snapshot()
+        snapshot["repositories"][0].update(contract="rpl-udp-report/2", mac="csma")
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = snapshot
+        repo = client.get(f"{BASE}/{EXP_ID}/firmware").json()["repositories"][0]
+        assert (repo["contract"], repo["mac"]) == ("rpl-udp-report/2", "csma")
+
+    def test_a_snapshot_from_before_the_manifests_has_no_contract(self, client, mock_factory):
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = sample_firmware_snapshot()
+        repo = client.get(f"{BASE}/{EXP_ID}/firmware").json()["repositories"][0]
+        assert "contract" not in repo
+
     def test_internal_claim_marker_is_not_exposed(self, client, mock_factory):
         snapshot = sample_firmware_snapshot()
         snapshot["claimed_at"] = "2024-01-01T00:00:00"

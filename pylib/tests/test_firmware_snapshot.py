@@ -339,3 +339,23 @@ class TestTheCaptureFollowsItsClaim:
 
         assert repo.saved is not None
         assert repo.saved_claim == "claim-1"
+
+
+class TestManifestInTheSnapshot:
+    """The record says which metrics the run had, without opening a copy."""
+
+    def _capture(self, doc):
+        mongo = _mongo(source_repo=_FakeSourceRepo({REPO_A: doc}),
+                       fs_handler=_FakeGridFS({"f1": b"x", "m": b"{}"}))
+        return capture_firmware_snapshot(mongo, _experiment({"csma": REPO_A}))
+
+    def test_the_contract_and_mac_are_kept(self):
+        doc = _source_doc("rpl-udp-csma-v2", [("f1", "root.c"), ("m", "simlab-metrics.json")])
+        doc["manifest"] = {"contract": "rpl-udp-report/2", "mac": "csma"}
+        repo = self._capture(doc)["repositories"][0]
+        assert (repo["contract"], repo["mac"]) == ("rpl-udp-report/2", "csma")
+        assert "simlab-metrics.json" in [f["file_name"] for f in repo["files"]]
+
+    def test_a_repository_without_a_manifest_has_neither(self):
+        repo = self._capture(_source_doc("old", [("f1", "root.c")]))["repositories"][0]
+        assert "contract" not in repo and "mac" not in repo
