@@ -61,6 +61,12 @@ export async function updateRepository(
   return data;
 }
 
+/** Read the repository's manifest again (for files changed outside the API). */
+export async function refreshManifest(id: string): Promise<SourceRepositoryDto> {
+  const { data } = await client.post<SourceRepositoryDto>(`/sources/${id}/manifest`);
+  return data;
+}
+
 // ── File management ──────────────────────────────────────────────────────────
 
 export async function addFilesToRepository(

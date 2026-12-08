@@ -83,8 +83,11 @@ export interface MetricItem {
 }
 
 export interface DataConversionConfigDto {
+  /** The firmware's node, time and hops columns (its manifest's roles). */
   node_col: string;
   time_col: string;
+  /** Absent on experiments created before manifests, and when the firmware prints no hops. */
+  hops_col?: string;
   metrics: MetricItem[];
 }
 
@@ -251,6 +254,9 @@ export interface FirmwareRepositorySnapshotDto {
   description: string;
   files: FirmwareFileDto[];
   missing_files: FirmwareFileDto[];
+  /** The manifest's contract and MAC at start; absent before manifests existed. */
+  contract?: string;
+  mac?: string;
 }
 
 export interface FirmwareSnapshotDto {
@@ -628,9 +634,29 @@ export interface SourceFileDto {
   file_name: string;
 }
 
+/**
+ * What a firmware declares it prints: its simlab-metrics.json
+ * (docs/markdown/FIRMWARE_MANIFEST.md). Validated by the API.
+ */
+export interface FirmwareManifest {
+  manifest_version: number;
+  /** Two firmwares can share a Pareto front only under the same contract. */
+  contract: string;
+  mac: "csma" | "tsch";
+  description?: string;
+  roles: { node: string; time: string; hops?: string };
+  time_unit: string;
+  columns: string[];
+  metrics: MetricItem[];
+}
+
 export interface SourceRepositoryDto {
   id: ID;
   name: string;
   description: string;
   source_files: SourceFileDto[];
+  /** The validated manifest; null when the firmware has none or it is invalid. */
+  manifest?: FirmwareManifest | null;
+  /** Why the manifest is invalid; null when valid or absent. */
+  manifest_error?: string | null;
 }
