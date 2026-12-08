@@ -22,6 +22,7 @@ from pylib.db.models.enums import EnumStatus
 from pylib.db.models.infra import machine_of
 from pylib.timeutil import utc_now
 from api.dependencies import get_factory
+from api.firmware import declared_conversion, refuse_unless_runnable, repositories_of
 
 router = APIRouter()
 
@@ -34,22 +35,6 @@ MAX_LEVELS = 32
 MAX_REPETITIONS = 10
 #: The duration is in simulated minutes.
 DURATION_RANGE = (10, 3600)
-
-#: What the master-node needs to turn a run's log into metrics. Not used by
-#: the benchmark's own analysis, which only reads timestamps. A column the
-#: log lacks gives NaN and the run is still Done. Sent by the GUI; this is
-#: the fallback, and it reads the columns of firmware v1.
-DEFAULT_DATA_CONVERSION = {
-    "node_col": "node",
-    "time_col": "root_time_now",
-    "metrics": [
-        {"name": "latency", "kind": "mean", "column": "rtt_latency"},
-        {"name": "energy", "kind": "sum_all", "column": "total_energy_mj"},
-        {"name": "throughput", "kind": "sum_last_minus_first",
-         "column": "server_received"},
-    ],
-}
-
 
 def _refuse(detail: str) -> HTTPException:
     return HTTPException(status_code=422, detail=detail)
@@ -127,9 +112,14 @@ def create_benchmark(
     chromosome = body.get("chromosome")
     if chromosome is not None and not isinstance(chromosome, dict):
         raise _refuse("chromosome must be an object when given")
-    conversion = body.get("data_conversion_config") or DEFAULT_DATA_CONVERSION
-    if not isinstance(conversion, dict) or not conversion.get("metrics"):
-        raise _refuse("data_conversion_config must define metrics")
+    # What the master-node turns each run's log into. The benchmark's own
+    # analysis reads only timestamps, but the firmware must still be one
+    # SimLab can choose, and the conversion one it can give; without one in
+    # the body, it is the one the firmware declares.
+    options = _source_options(body.get("source_repository_options"))
+    repositories = repositories_of(factory, options)
+    conversion = body.get("data_conversion_config") or declared_conversion(repositories)
+    refuse_unless_runnable({"objectives": []}, conversion, repositories)
 
     levels = _levels(body.get("levels"))
     repetitions = _as_int(body.get("repetitions", 3), "repetitions", 1, MAX_REPETITIONS)
@@ -157,8 +147,7 @@ def create_benchmark(
             "objectives": [],
             "benchmark": benchmark,
         },
-        "source_repository_options": _source_options(
-            body.get("source_repository_options")),
+        "source_repository_options": options,
         "data_conversion_config": conversion,
         "pareto_front": None,
     }

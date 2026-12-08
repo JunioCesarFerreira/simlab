@@ -6,7 +6,8 @@ from bson import ObjectId, errors as bson_errors
 from tests.conftest import (
     EXP_ID, GEN_ID, IND_ID, SRC_ID, FW_FILE_ID,
     sample_experiment, sample_generation, sample_individual,
-    sample_firmware_snapshot,
+    sample_firmware_snapshot, sample_source, CSMA_FW_ID, TSCH_FW_ID, V1_CSMA_FW_ID,
+    V1_TSCH_FW_ID, FIRMWARE_REPOSITORIES, v2_conversion,
 )
 
 BASE = "/api/v1/experiments"
@@ -26,11 +27,8 @@ _VALID_PAYLOAD = {
         "problem": {},
         "objectives": [],
     },
-    "source_repository_options": {},
-    "data_conversion_config": {"node_col": "node", "time_col": "time", "metrics": [
-        {"name": "latency", "kind": "median", "column": "latency"},
-        {"name": "throughput", "kind": "sum_max", "column": "server_received"},
-    ]},
+    "source_repository_options": {"csma": CSMA_FW_ID},
+    "data_conversion_config": v2_conversion(),
     "pareto_front": None,
 }
 
@@ -200,6 +198,94 @@ class TestCreateExperiment:
 
 
 # ── GET / (list all) ───────────────────────────────────────────────────────────
+class TestCreateExperimentFirmware:
+    """Only a firmware with a manifest can be chosen, and the experiment must
+    ask of it only what the manifest declares."""
+
+    @staticmethod
+    def _payload(options, conversion=None, objectives=None):
+        return {**_VALID_PAYLOAD,
+                "source_repository_options": options,
+                "data_conversion_config": conversion or v2_conversion(),
+                "parameters": {**_VALID_PAYLOAD["parameters"],
+                               "objectives": objectives if objectives is not None else [
+                                   {"metric_name": "latency", "goal": "min"},
+                                   {"metric_name": "power_mw", "goal": "min"},
+                                   {"metric_name": "throughput", "goal": "max"}]}}
+
+    def _refused(self, client, mock_factory, payload, mentions):
+        resp = client.post(f"{BASE}/", json=payload)
+        assert resp.status_code == 422, resp.text
+        assert mentions in resp.json()["detail"]
+        mock_factory.experiment_repo.insert.assert_not_called()
+
+    def test_a_v2_pair_is_accepted(self, client, mock_factory):
+        mock_factory.experiment_repo.insert.return_value = ObjectId(EXP_ID)
+        resp = client.post(f"{BASE}/", json=self._payload(
+            {"csma": CSMA_FW_ID, "tsch": TSCH_FW_ID}))
+        assert resp.status_code == 200, resp.text
+
+    def test_a_firmware_without_a_manifest_cannot_be_chosen(self, client, mock_factory):
+        mock_factory.source_repo.get_by_id.return_value = sample_source()
+        self._refused(client, mock_factory, self._payload({"csma": SRC_ID}),
+                      "firmware 'Test Source' cannot be chosen, it has no simlab-metrics.json")
+
+    def test_a_firmware_with_an_invalid_manifest_cannot_be_chosen(self, client, mock_factory):
+        mock_factory.source_repo.get_by_id.return_value = {
+            **sample_source(), "manifest_error": "simlab-metrics.json: mac must be one of csma, tsch"}
+        self._refused(client, mock_factory, self._payload({"csma": SRC_ID}),
+                      "mac must be one of csma, tsch")
+
+    def test_a_missing_repository(self, client, mock_factory):
+        mock_factory.source_repo.get_by_id.return_value = None
+        self._refused(client, mock_factory, self._payload({"csma": SRC_ID}),
+                      "source_repository_options.csma: the repository does not exist")
+
+    def test_v1_and_v2_cannot_share_a_front(self, client, mock_factory):
+        self._refused(client, mock_factory,
+                      self._payload({"csma": V1_CSMA_FW_ID, "tsch": TSCH_FW_ID}),
+                      "follow different contracts")
+
+    def test_a_firmware_mapped_to_the_other_mac(self, client, mock_factory):
+        self._refused(client, mock_factory, self._payload({"csma": TSCH_FW_ID}),
+                      "firmware 'rpl-udp-tsch-v2' is a tsch firmware")
+
+    def test_the_v2_conversion_on_v1_firmware(self, client, mock_factory):
+        """What step 5 used to leave to the operator: v1 prints no latency."""
+        self._refused(client, mock_factory, self._payload({"csma": V1_CSMA_FW_ID}),
+                      "reads 'latency', which the firmware of source_repository_options.csma does not print")
+
+    def test_v1_with_its_own_conversion(self, client, mock_factory):
+        from pylib.firmware_contract import manifest_conversion
+        mock_factory.experiment_repo.insert.return_value = ObjectId(EXP_ID)
+        v1 = manifest_conversion(FIRMWARE_REPOSITORIES[V1_CSMA_FW_ID]["manifest"])
+        resp = client.post(f"{BASE}/", json=self._payload(
+            {"csma": V1_CSMA_FW_ID, "tsch": V1_TSCH_FW_ID}, v1,
+            [{"metric_name": "latency", "goal": "min"},
+             {"metric_name": "energy", "goal": "min"}]))
+        assert resp.status_code == 200, resp.text
+
+    def test_a_new_metric_over_declared_columns(self, client, mock_factory):
+        mock_factory.experiment_repo.insert.return_value = ObjectId(EXP_ID)
+        conversion = v2_conversion()
+        conversion["metrics"].append(
+            {"name": "latency_p99", "kind": "quantile", "column": "latency", "q": 0.99})
+        resp = client.post(f"{BASE}/", json=self._payload(
+            {"csma": CSMA_FW_ID}, conversion, [{"metric_name": "latency_p99", "goal": "min"}]))
+        assert resp.status_code == 200, resp.text
+
+    def test_the_time_column_is_the_firmware_s(self, client, mock_factory):
+        conversion = {**v2_conversion(), "time_col": "time"}
+        self._refused(client, mock_factory, self._payload({"csma": CSMA_FW_ID}, conversion),
+                      "data_conversion_config.time_col is 'time', but the firmware")
+
+    def test_every_problem_is_named(self, client, mock_factory):
+        resp = client.post(f"{BASE}/", json=self._payload(
+            {"csma": TSCH_FW_ID}, objectives=[{"metric_name": "lifetime", "goal": "max"}]))
+        detail = resp.json()["detail"]
+        assert "is a tsch firmware" in detail and "no metric 'lifetime'" in detail
+
+
 class TestGetAllExperiments:
     def test_returns_list_with_status(self, client, mock_factory):
         exp = sample_experiment()

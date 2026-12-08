@@ -15,7 +15,9 @@ from bson import ObjectId
 from api.endpoints import seed_study as module
 from api.metrics_cache import MetricsCache
 from pylib.seed_study import SEED_LIMIT, generate_seeds
-from tests.conftest import EXP_ID, GEN_ID, SRC_ID
+from tests.conftest import (
+    EXP_ID, GEN_ID, CSMA_FW_ID, SRC_ID, V1_CSMA_FW_ID, sample_source, v2_conversion,
+)
 
 BASE = "/api/v1/seed-studies"
 CONTROL_GEN = ObjectId("507f1f77bcf86cd7994390aa")
@@ -30,7 +32,7 @@ def body(**over) -> dict:
     base = {
         "name": "p1 · 30 seeds",
         "problem": PROBLEM,
-        "source_repository_options": {"csma": SRC_ID},
+        "source_repository_options": {"csma": CSMA_FW_ID},
         "duration": 180,
         "seeds": {"mode": "generated", "count": 30, "master_seed": 20261030},
         "panel": {"source": "generated", "size": 20, "random_seed": 7741},
@@ -61,7 +63,7 @@ class TestCreating:
         assert doc["status"] == "Waiting", "the engine's trigger"
         assert doc["parameters"]["strategy"] == "seed_study"
         assert doc["parameters"]["objectives"] == OBJECTIVES
-        assert doc["source_repository_options"] == {"csma": ObjectId(SRC_ID)}
+        assert doc["source_repository_options"] == {"csma": ObjectId(CSMA_FW_ID)}
 
     def test_the_answer_states_the_cost_up_front(self, client, inserted):
         resp = client.post(f"{BASE}/", json=body())
@@ -136,6 +138,37 @@ class TestCreating:
         assert inserted()["parameters"]["simulation"]["synthetic"]["noise_std"] == 0.1
 
 
+class TestFirmware:
+    def test_without_a_conversion_the_study_reads_what_the_firmware_declares(
+            self, client, inserted):
+        """The fallback used to read v1 columns, so latency was rtt_latency."""
+        assert client.post(f"{BASE}/", json=body()).status_code == 201
+        assert inserted()["data_conversion_config"] == v2_conversion()
+
+    def test_a_v1_study_reads_the_v1_conversion(self, client, inserted):
+        resp = client.post(f"{BASE}/", json=body(
+            source_repository_options={"csma": V1_CSMA_FW_ID},
+            objectives=[{"metric_name": "latency", "goal": "min"}]))
+        assert resp.status_code == 201, resp.text
+        latency = next(m for m in inserted()["data_conversion_config"]["metrics"]
+                       if m["name"] == "latency")
+        assert latency["column"] == "rtt_latency"
+
+    def test_an_objective_v1_cannot_give(self, client, mock_factory):
+        resp = client.post(f"{BASE}/", json=body(
+            source_repository_options={"csma": V1_CSMA_FW_ID},
+            objectives=[{"metric_name": "power_mw", "goal": "min"}]))
+        assert resp.status_code == 422
+        assert "no metric 'power_mw'" in resp.json()["detail"]
+        mock_factory.experiment_repo.insert.assert_not_called()
+
+    def test_a_firmware_without_a_manifest(self, client, mock_factory):
+        mock_factory.source_repo.get_by_id.return_value = sample_source()
+        resp = client.post(f"{BASE}/", json=body(source_repository_options={"csma": SRC_ID}))
+        assert resp.status_code == 422
+        assert "cannot be chosen" in resp.json()["detail"]
+
+
 class TestRefusing:
     """Every refusal is a 422 that names the field, and nothing is written."""
 
@@ -146,7 +179,7 @@ class TestRefusing:
         ({"duration": 2}, "duration"),
         ({"source_repository_options": {}}, "source_repository_options"),
         ({"source_repository_options": {"csma": "nope"}}, "not a valid id"),
-        ({"source_repository_options": {"csma": SRC_ID, "tsch": SRC_ID}}, "exactly one firmware"),
+        ({"source_repository_options": {"csma": CSMA_FW_ID, "tsch": CSMA_FW_ID}}, "exactly one firmware"),
         ({"seeds": {"mode": "magic"}}, "seeds.mode"),
         ({"seeds": {"mode": "generated", "count": 2}}, "seeds.count"),
         ({"seeds": {"mode": "generated", "count": 501}}, "seeds.count"),

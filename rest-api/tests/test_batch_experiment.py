@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from bson import ObjectId
 
-from tests.conftest import EXP_ID, sample_experiment
+from tests.conftest import CSMA_FW_ID, EXP_ID, V1_CSMA_FW_ID, sample_experiment, v2_conversion
 
 BASE = "/api/v1/experiments"
 EXAMPLE = Path(__file__).resolve().parents[2] / "debug/requests/post-batch-experiment-p2.json"
@@ -20,7 +20,10 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "debug/requests/post-batch-exper
 
 @pytest.fixture
 def batch():
-    return json.loads(EXAMPLE.read_text())
+    # The example's conversion reads the columns of firmware v1.
+    payload = json.loads(EXAMPLE.read_text())
+    payload["source_repository_options"] = {"csma": V1_CSMA_FW_ID}
+    return payload
 
 
 @pytest.fixture
@@ -42,8 +45,8 @@ def other_strategy(strategy="nsga3", **parameters):
         "id": None, "name": "x", "status": "Waiting", "system_message": None,
         "created_time": None, "start_time": None, "end_time": None,
         "parameters": {**doc["parameters"], "strategy": strategy, **parameters},
-        "source_repository_options": {},
-        "data_conversion_config": doc["data_conversion_config"],
+        "source_repository_options": {"csma": CSMA_FW_ID},
+        "data_conversion_config": v2_conversion(),
         "pareto_front": None,
     }
 

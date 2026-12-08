@@ -25,6 +25,7 @@ from pylib.db.repositories.experiment import ExperimentRepository
 from pylib.firmware_snapshot import iter_snapshot_files
 from pylib.seed_aggregation import objective_aggregators
 from api.dependencies import get_factory
+from api.firmware import refuse_unless_runnable, repositories_of
 from api.metrics_cache import hv_gd_cache
 from api.status_rules import (
     EXPERIMENT_STATUS_FROM,
@@ -89,16 +90,17 @@ def _validate_seed_aggregators(parameters: dict) -> None:
         raise HTTPException(status_code=422, detail=f"parameters.{e}")
 
 
-def _validate_objectives(experiment: dict) -> None:
-    # An objective the conversion does not produce is NaN in every run, and
-    # the engine would only notice once a whole generation had been simulated.
+def _validate_firmware(experiment: dict, factory: MongoRepository) -> None:
+    # A firmware without a manifest, a csma+tsch pair that does not agree, a
+    # metric over a column the firmware does not print or an objective the
+    # conversion does not produce: each is NaN in every run, and the engine
+    # would only notice once a whole generation had been simulated.
     parameters = experiment["parameters"]
     if firmware_contract.is_synthetic(parameters):
         return
-    problems = firmware_contract.objective_problems(
-        parameters.get("objectives") or [], experiment.get("data_conversion_config"))
-    if problems:
-        raise HTTPException(status_code=422, detail="; ".join(problems))
+    refuse_unless_runnable(
+        parameters, experiment.get("data_conversion_config"),
+        repositories_of(factory, experiment.get("source_repository_options")))
 
 
 @router.post("/", response_model=str)
@@ -110,7 +112,7 @@ def create_experiment(
     require_created_waiting(experiment.get("status"), "experiment")
     _settle_strategy_input(experiment["parameters"], experiment["source_repository_options"])
     _validate_seed_aggregators(experiment["parameters"])
-    _validate_objectives(experiment)
+    _validate_firmware(experiment, factory)
     try:
         doc = experiment_to_mongo(experiment)
         return str(factory.experiment_repo.insert(doc))

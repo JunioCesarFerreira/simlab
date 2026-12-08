@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 from bson import ObjectId
 
-from tests.conftest import EXP_ID, SRC_ID
+from tests.conftest import EXP_ID, CSMA_FW_ID, SRC_ID, sample_source, v2_conversion
 
 BASE = "/api/v1/scalability"
 
@@ -21,7 +21,7 @@ def body(**over) -> dict:
     base = {
         "name": "pool scalability",
         "problem": PROBLEM,
-        "source_repository_options": {"csma": SRC_ID},
+        "source_repository_options": {"csma": CSMA_FW_ID},
         "levels": [1, 2, 4, 8],
         "repetitions": 3,
         "duration": 60,
@@ -45,7 +45,7 @@ class TestCreating:
             "levels": [1, 2, 4, 8], "repetitions": 3}
         assert doc["parameters"]["simulation"] == {
             "duration": 60, "random_seeds": [123456]}
-        assert doc["source_repository_options"] == {"csma": ObjectId(SRC_ID)}
+        assert doc["source_repository_options"] == {"csma": ObjectId(CSMA_FW_ID)}
 
     def test_the_answer_states_the_cost_up_front(self, client, mock_factory):
         """A benchmark spends simulations; the operator should see how many
@@ -65,16 +65,31 @@ class TestCreating:
         doc = mock_factory.experiment_repo.insert.call_args.args[0]
         assert doc["parameters"]["benchmark"]["levels"] == [1, 4, 8]
 
-    def test_a_missing_conversion_falls_back_to_one_that_works(
+    def test_a_missing_conversion_is_the_one_the_firmware_declares(
             self, client, mock_factory):
-        """A run whose metrics cannot be evaluated ends in error, and a
-        benchmark of failures measures nothing."""
+        """The fallback used to read the columns of firmware v1, whatever
+        firmware the benchmark ran."""
         mock_factory.experiment_repo.insert.return_value = ObjectId(EXP_ID)
 
         client.post(f"{BASE}/", json=body())
 
         doc = mock_factory.experiment_repo.insert.call_args.args[0]
-        assert doc["data_conversion_config"]["metrics"]
+        assert doc["data_conversion_config"] == v2_conversion()
+
+    def test_a_firmware_without_a_manifest_is_refused(self, client, mock_factory):
+        mock_factory.source_repo.get_by_id.return_value = sample_source()
+        resp = client.post(f"{BASE}/", json=body(source_repository_options={"csma": SRC_ID}))
+        assert resp.status_code == 422
+        assert "has no simlab-metrics.json" in resp.json()["detail"]
+        mock_factory.experiment_repo.insert.assert_not_called()
+
+    def test_a_conversion_over_columns_the_firmware_lacks_is_refused(
+            self, client, mock_factory):
+        conversion = {**v2_conversion(), "metrics": [
+            {"name": "latency", "kind": "mean", "column": "rtt_latency"}]}
+        resp = client.post(f"{BASE}/", json=body(data_conversion_config=conversion))
+        assert resp.status_code == 422
+        assert "reads 'rtt_latency'" in resp.json()["detail"]
 
     def test_a_given_chromosome_is_carried_to_the_engine(
             self, client, mock_factory):

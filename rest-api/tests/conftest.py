@@ -1,7 +1,9 @@
+import json
 import sys
 import os
 from datetime import datetime
-from unittest.mock import MagicMock
+from pathlib import Path
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 from bson import ObjectId
@@ -24,6 +26,42 @@ SRC_ID  = "507f1f77bcf86cd799439015"
 FILE_ID = "507f1f77bcf86cd799439016"
 FW_FILE_ID   = "507f1f77bcf86cd799439017"
 FW_FILE_ID_2 = "507f1f77bcf86cd799439018"
+
+# ── firmware that can be chosen ────────────────────────────────────────────────
+# Repositories carrying the manifests shipped in firmware/, as the API stores
+# them. Every route that creates something the engine runs on firmware refuses
+# one without a manifest, so the tests choose these.
+CSMA_FW_ID    = "507f1f77bcf86cd799439021"
+TSCH_FW_ID    = "507f1f77bcf86cd799439022"
+V1_CSMA_FW_ID = "507f1f77bcf86cd799439023"
+V1_TSCH_FW_ID = "507f1f77bcf86cd799439024"
+
+_FIRMWARE_DIR = Path(_SIMLAB_ROOT) / "firmware"
+
+
+def firmware_repository(directory: str, repository_id: str) -> dict:
+    manifest = json.loads((_FIRMWARE_DIR / directory / "simlab-metrics.json").read_text())
+    return {
+        "_id": ObjectId(repository_id),
+        "name": directory,
+        "description": "",
+        "source_files": [{"id": FILE_ID, "file_name": "root.c"}],
+        "manifest": manifest,
+    }
+
+
+FIRMWARE_REPOSITORIES = {
+    CSMA_FW_ID: firmware_repository("rpl-udp-csma-v2", CSMA_FW_ID),
+    TSCH_FW_ID: firmware_repository("rpl-udp-tsch-v2", TSCH_FW_ID),
+    V1_CSMA_FW_ID: firmware_repository("rpl-udp-csma", V1_CSMA_FW_ID),
+    V1_TSCH_FW_ID: firmware_repository("rpl-udp-tsch", V1_TSCH_FW_ID),
+}
+
+
+def v2_conversion() -> dict:
+    """The conversion the v2 manifest declares."""
+    from pylib.firmware_contract import manifest_conversion
+    return manifest_conversion(FIRMWARE_REPOSITORIES[CSMA_FW_ID]["manifest"])
 
 
 # ── sample mongo documents ──────────────────────────────────────────────────────
@@ -139,7 +177,12 @@ def sample_firmware_snapshot():
 # ── fixtures ───────────────────────────────────────────────────────────────────
 @pytest.fixture
 def mock_factory():
-    return MagicMock()
+    factory = MagicMock()
+    # The firmware above is found by its id; any other id answers what a test
+    # set as return_value.
+    factory.source_repo.get_by_id.side_effect = (
+        lambda repository_id, *a, **k: FIRMWARE_REPOSITORIES.get(str(repository_id), DEFAULT))
+    return factory
 
 
 @pytest.fixture

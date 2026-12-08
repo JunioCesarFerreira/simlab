@@ -27,8 +27,8 @@ from pylib.db.repositories.generation import latest_per_seed
 from pylib.seed_aggregation import objective_aggregators
 from pylib.timeutil import utc_now
 from api.dependencies import get_factory
+from api.firmware import declared_conversion, refuse_unless_runnable, repositories_of
 from api.endpoints.scalability import (
-    DEFAULT_DATA_CONVERSION,
     DURATION_RANGE,
     _as_int,
     _refuse,
@@ -177,10 +177,6 @@ def create_study(
     if synthetic is not None and (not isinstance(synthetic, dict)
                                   or not synthetic.get("enabled")):
         raise _refuse("synthetic must be an object with enabled set")
-    conversion = body.get("data_conversion_config") or DEFAULT_DATA_CONVERSION
-    if not isinstance(conversion, dict) or not conversion.get("metrics"):
-        raise _refuse("data_conversion_config must define metrics")
-
     # One protocol per study: on a mixed panel the difference between protocols
     # reads as a difference between solutions. Measured on a csma+tsch
     # experiment, it explains 82% to 95% of the variation of the objectives,
@@ -195,6 +191,19 @@ def create_study(
                 "source_repository_options must name exactly one firmware: a panel "
                 "that mixes protocols would count the protocol as a difference "
                 "between solutions. Run one study per protocol.")
+
+    # Without one in the body, the conversion is the one the firmware declares.
+    # A synthetic study reads no log, so its conversion is only kept.
+    conversion = body.get("data_conversion_config")
+    if conversion is not None and not isinstance(conversion, dict):
+        raise _refuse("data_conversion_config must be an object")
+    if synthetic:
+        conversion = conversion or {"metrics": []}
+    else:
+        repositories = repositories_of(factory, options)
+        conversion = conversion or declared_conversion(repositories)
+        refuse_unless_runnable(
+            {"objectives": body.get("objectives") or []}, conversion, repositories)
 
     duration = _as_int(body.get("duration", 180), "duration", *DURATION_RANGE)
     seeds, origin = _seeds(body.get("seeds"))
