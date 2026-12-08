@@ -52,7 +52,7 @@ is not published directly; see [nginx/README.md](../nginx/README.md).
 | `/simulations` | One simulation's record, including **where it ran** — host, worker, container, attempt — and the files it references |
 | `/generations` | Generations, each with its individuals. Individuals have no routes of their own |
 | `/files` | GridFS downloads: one file, and ZIPs of an experiment's analysis, topologies or firmware. Uploads go through the routes that own each file |
-| `/sources` | Source-code repositories and firmware |
+| `/sources` | Source-code repositories and firmware, each with its validated metrics manifest (`manifest`, or `manifest_error`), read whenever its files change; `POST /{id}/manifest` reads it again |
 | `/problems` | Saved problems and their background images |
 | `/campaigns` | Named groups of experiments |
 | `/synthetic` | The catalogue of synthetic benchmarks |
@@ -77,10 +77,17 @@ The complete list, with schemas, is the Swagger UI.
 way out. The contents of `algorithm`, `simulation` and `problem` are stored as
 sent. `simulation.duration` is in simulated minutes.
 
-Two inputs are validated here, with a 422 that names the field: the seed
-aggregators, and what a [batch](../mo-engine/lib/strategy/README.md#batch)
-brings (`pylib/batch_input.py`). The rest is validated by the engine when the
-experiment starts.
+Three inputs are validated here, with a 422 that names the field: the seed
+aggregators, what a [batch](../mo-engine/lib/strategy/README.md#batch)
+brings (`pylib/batch_input.py`), and the firmware: every mapped repository has
+a valid metrics manifest of that MAC, a csma+tsch pair follows one contract,
+the conversion reads only columns the firmware prints and the objectives are
+metrics of the conversion
+([FIRMWARE_MANIFEST.md](../docs/markdown/FIRMWARE_MANIFEST.md); synthetic runs
+are not checked). `/seed-studies/` and `/scalability/` apply the same firmware
+rules and, without a conversion in the body, take the firmware's. The rest is
+validated by the engine when the experiment starts, which also checks the
+firmware again.
 
 On reading, `algorithm` is always present: `{}` for an experiment stored without
 one.

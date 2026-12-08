@@ -143,7 +143,7 @@ median. It applies to analytical problems (P0) as well. A metric listed in two
 objectives must use the same aggregator, since per-seed values are collected
 per metric. `POST /experiments/` validates all of this
 (`pylib/seed_aggregation.py`) and answers 422 naming the field, and the GUI
-launch wizard sets it per objective in step 4 (*Objectives*).
+launch wizard sets it per objective in step 5 (*Objectives*).
 
 ---
 

@@ -179,10 +179,10 @@ launches the problem that is open in the editor:
 | Step | Name | What to configure |
 |---|---|---|
 | 1 | **Problem** | Review the problem defined in the editor |
-| 2 | **Experiment** | Algorithm (NSGA-II / NSGA-III, native or DEAP/pymoo, or random search), one source repository (firmware) per MAC protocol, population size, number of generations, crossover/mutation rates, the operator knobs the problem reads, NSGA-III divisions |
+| 2 | **Experiment** | Algorithm (NSGA-II / NSGA-III, native or DEAP/pymoo, or random search), one firmware per MAC protocol, population size, number of generations, crossover/mutation rates, the operator knobs the problem reads, NSGA-III divisions. Only firmware with a valid [metrics manifest](../../docs/markdown/FIRMWARE_MANIFEST.md) of the row's protocol is listed, and a second firmware must follow the contract of the first |
 | 3 | **Simulation** | Simulated duration in **minutes**, random seeds |
-| 4 | **Objectives** | One row per metric to optimise — name of a metric of step 5 (defaults: `latency`, `power_mw`, `throughput`), direction (`Minimize` / `Maximize`), and how its value is combined across seeds (mean / median / trimmed mean / min / max). The row says when min/max judges an individual by its worst or best seed |
-| 5 | **Data conversion** | Column names in the Cooja CSV log, plus one [kind](../../docs/markdown/FIRMWARE_METRICS.md#21-what-a-data-conversion-does) per metric, from the list the evaluator knows. The default reads firmware v2 |
+| 4 | **Data conversion** | Starts from the metrics the firmware's manifest declares. The node, time and hops columns are the firmware's and shown read-only; each metric's [kind](../../docs/markdown/FIRMWARE_METRICS.md#21-what-a-data-conversion-does) comes from the list the evaluator knows, and its column from the columns the firmware prints. Metrics can be changed, removed or added |
+| 5 | **Objectives** | One row per metric to optimise — a metric of step 4 (defaults: `latency`, `power_mw`, `throughput`, those the firmware gives), direction (`Minimize` / `Maximize`), and how its value is combined across seeds (mean / median / trimmed mean / min / max). The row says when min/max judges an individual by its worst or best seed |
 
 When the experiment is created, a dialog offers to add it to a campaign.
 

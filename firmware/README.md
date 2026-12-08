@@ -2,7 +2,10 @@
 
 Contiki-NG applications that SimLab runs in Cooja motes. Each directory is one
 source repository: a `root.c` (RPL root, Cooja mote 1) and a `node.c` (sensor
-node) that share `metrics-packet.h`, `project-conf.h` and a `Makefile`. The root
+node) that share `metrics-packet.h`, `project-conf.h` and a `Makefile`, plus
+`simlab-metrics.json`, the manifest that says which columns the root prints and
+which metrics an experiment can optimise. SimLab offers only firmware with a
+valid manifest ([FIRMWARE_MANIFEST.md](../docs/markdown/FIRMWARE_MANIFEST.md)). The root
 prints one JSON line per report it receives; `pylib/cooja_builder/csv_converter.py`
 turns those lines into the CSV the data conversion reads.
 
@@ -199,9 +202,10 @@ latency, hops, lqi, rssi,
 server_received, server_bytes_rx, reports_lost, root_time_now
 ```
 
-The default data conversion (`gui/simlab/src/services/defaultDataConversion.ts`)
-reads these columns. Run with v1, its latency metrics and `power_mw` are NaN;
-FIRMWARE_METRICS.md, section 9, says what to change.
+`simlab-metrics.json` lists these columns, in this order, and the 16 metrics an
+experiment on v2 starts from. v1's manifest lists its own columns and the
+conversion the finished experiments used, so neither version reads the
+other's columns.
 
 ## Configuration
 
@@ -234,17 +238,24 @@ python firmware/upload-firmware.py rpl-udp-csma-v2 rpl-udp-tsch-v2   # or no arg
 
 `SIMLAB_API_BASE`, `SIMLAB_API_KEY` and `SIMLAB_CA_BUNDLE` / `SIMLAB_TLS_VERIFY`
 select the API and its credentials. An experiment uses v2 when it is launched
-with the `-v2` repositories; finished experiments are not affected.
+with the `-v2` repositories; finished experiments are not affected. The script
+refuses a directory without `simlab-metrics.json`. Repositories registered
+before the manifests get theirs from `util/backfill_firmware_manifest.py`.
 
 ## Rules for changes
 
 - Do not edit v1. Put a change in a new directory and give it a version.
-- Keep the two v2 variants identical except for `MAKE_MAC` in the `Makefile`.
-- Keep the root printing every column the default data conversion reads.
+- Keep the two v2 variants identical except for `MAKE_MAC` in the `Makefile`
+  and `mac` in `simlab-metrics.json`.
+- Keep `columns` in the manifest exactly the keys the root prints. A new
+  directory needs its own manifest, and a new `contract` if any column keeps
+  its name and changes its meaning.
 
-`pylib/tests/test_firmware_v2.py` checks all three, the TSCH schedule setting,
-the table sizes, and runs real v2 log lines through the converter and the default
-conversion.
+`pylib/tests/test_firmware_v2.py` checks the first two, the TSCH schedule
+setting, the table sizes, and runs real v2 log lines through the converter and
+the v2 manifest's conversion. `pylib/tests/test_firmware_manifests.py` checks
+each manifest against its `root.c` and `Makefile`, and that each pair differs
+only in its MAC.
 
 If you change `project-conf.h` for speed, check that the output does not change.
 Replay a few instances with the old and new builds, and compare the root's

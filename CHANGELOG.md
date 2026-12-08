@@ -5,6 +5,51 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased] — Objectives bound to what the firmware measures
+
+An objective is a metric of the data conversion, and a metric reads a column the
+firmware prints. Any missing link used to become NaN in every run, found only
+after a generation; and a v1 and a v2 firmware mapped to the two protocols put
+different quantities, under the same column names, on one Pareto front.
+
+### Added
+
+- **Firmware manifest** (`simlab-metrics.json`): each firmware declares its
+  contract, MAC, node/time/hops columns, time unit, printed columns and the
+  metrics an experiment starts from. The four shipped firmwares have one; no v1
+  file was edited. See [docs/markdown/FIRMWARE_MANIFEST.md](./docs/markdown/FIRMWARE_MANIFEST.md).
+- **`pylib/firmware_contract.py`** and its GUI copy `lib/firmwareContract.ts`,
+  which run the same cases (`pylib/tests/fixtures/firmware_contract_cases.json`).
+- `POST /sources/{id}/manifest`, and `manifest` / `manifest_error` on every
+  repository, read whenever its files change.
+- `util/backfill_firmware_manifest.py`, for repositories registered before.
+- The firmware snapshot records each repository's `contract` and `mac`.
+
+### Changed
+
+- **A firmware without a valid manifest cannot be chosen**: the wizard, the seed
+  study and the benchmark do not list it, and the API refuses it.
+- `POST /experiments` (batch included), `/seed-studies` and `/scalability`
+  refuse, naming every reason, a firmware mapped to the other MAC, a pair of
+  different contracts or columns, a metric over a column the firmware does not
+  print, and an objective the conversion does not produce. The engine checks
+  again before a run starts (not on a resume).
+- **Launch wizard**: data conversion is step 4 and objectives step 5; the
+  conversion starts from the manifest, with columns chosen among the printed
+  ones, and objectives are chosen among its metrics.
+- The node, time and hops columns come from the conversion (`hops_col` is new):
+  the CSV converter and the DODAG analysis no longer assume `node`,
+  `root_time_now` and `hops`.
+- Seed studies and benchmarks without a conversion take the firmware's; the
+  fallback they shared read v1 columns.
+
+### Removed
+
+- `gui/simlab/src/services/defaultDataConversion.ts`: the default is the
+  firmware's manifest.
+
+---
+
 ## [Unreleased] — Measuring how many seeds an instance needs
 
 The number of seeds of an experiment was a guess. Measured on P1 with 156

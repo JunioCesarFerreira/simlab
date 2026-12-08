@@ -44,6 +44,8 @@ during the copy leaves the block in `capturing`; it is not taken over.
         "source_repository_id": "...",        // shared repo, may change or vanish
         "name": "rpl-udp-csma",
         "description": "...",
+        "contract": "rpl-udp-report/2",       // the manifest's, at capture; absent
+        "mac": "csma",                        // when the repository had none
         "files": [
           {
             "file_name": "node.c",
@@ -69,6 +71,13 @@ during the copy leaves the block in `capturing`; it is not taken over.
 | `skipped`  | The experiment references no firmware (e.g. a synthetic run). `reason` explains it. |
 | `failed`   | The capture itself errored; `error` carries the message. No firmware record exists. |
 | `capturing`| Transient claim marker, written while the copy is in flight.             |
+
+The repository's metrics manifest (`simlab-metrics.json`) is captured like any
+other file, and its `contract` and `mac` are copied into the entry, so the record
+says which metrics the run had without opening the copy
+([FIRMWARE_MANIFEST.md](FIRMWARE_MANIFEST.md)). The engine also checks, before
+the capture, that the firmware still has a manifest that can give what the
+experiment asks; if not, the experiment ends in `Error` and nothing is captured.
 
 Several options routinely point at the same repository (one per MAC protocol);
 such a repository is copied **once** and every option key that resolved to it is

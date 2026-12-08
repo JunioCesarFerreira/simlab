@@ -19,7 +19,12 @@ names suggest (section 7).
 | `firmware/rpl-udp-tsch` | v1 | TSCH | **Frozen.** Run by 92 simulations (same count). |
 | `firmware/rpl-udp-csma-v2` | v2 | CSMA | Current. |
 | `firmware/rpl-udp-tsch-v2` | v2 | TSCH | Current. One shared cell every 3 slots (§8.1). |
-| `firmware/rpl-udp-tsch-6o` | legacy | TSCH | No experiment used it; not uploaded by `upload-firmware.py`. Different JSON columns, so the default conversion does not read it. |
+| `firmware/rpl-udp-tsch-6o` | legacy | TSCH | No experiment used it; not uploaded by `upload-firmware.py`. Different JSON columns, and no manifest, so SimLab does not offer it. |
+
+Each uploaded directory has a manifest, `simlab-metrics.json`, that declares the
+columns its root prints and the metrics an experiment starts from. SimLab offers
+only firmware with a valid manifest, and an experiment can optimise only metrics
+over the columns it declares ([FIRMWARE_MANIFEST.md](FIRMWARE_MANIFEST.md)).
 
 [firmware/README.md](../../firmware/README.md) describes each directory and lists every
 change v2 makes to v1.
@@ -43,8 +48,8 @@ Every v2 record carries `"fw_version":2`, so a CSV says which firmware produced 
 node (every ~10 s)      cumulative counters + send time ──UDP report──▶ root (Cooja mote 1)
 root                    arrival time − send time = latency; one JSON line per report, on the serial port
 Cooja                   COOJA.testlog: "[t_us=…] [Mote:1] {…}"
-csv_converter           one CSV row per JSON line   (pylib/cooja_builder/csv_converter.py)
-data conversion         evaluate_config → network_metrics   (pylib/statistics.py)
+csv_converter           one CSV row per JSON line, sorted by the firmware's node and time columns   (pylib/cooja_builder/csv_converter.py)
+data conversion         evaluate_config → network_metrics   (pylib/statistics.py); starts from the firmware's manifest
 seed aggregator Ψa      one value per objective, across the seeds of an individual
 ```
 
@@ -88,7 +93,11 @@ The wizard offers exactly these kinds (`gui/simlab/src/services/metricKinds.ts`;
 compares the two lists). It used to offer `max`, `min`, `last` and `percentile`, which
 the evaluator never had; no stored experiment used them.
 
-A metric that cannot be computed (a missing column, an empty column, an unknown kind,
+An experiment cannot be created with a metric over a column its firmware's manifest does
+not declare, an unknown kind or a ratio without its denominator, and the engine checks
+again before it starts ([FIRMWARE_MANIFEST.md](FIRMWARE_MANIFEST.md)). What remains
+possible at run time is a column the firmware declares but a run did not print, or an
+empty one. A metric that cannot be computed (a missing column, an empty column, an unknown kind,
 a ratio without its denominator) becomes NaN, named in the simulation's `system_message`
 and in the master-node log, and the simulation is still `Done`. The exception is a column that exists with nothing
 numeric in it under `sum_all` or `sum_max`, which gives 0. If the NaN is an objective,
@@ -103,8 +112,8 @@ other metrics NaN
 
 The root prints one JSON line per report. v2 keeps the v1 name for every column
 that means the same thing and drops the ones that came from the probes (last
-row). The default conversion reads v2; to run v1, point `latency` at
-`rtt_latency` in step 5 of the launch wizard.
+row). Each version's manifest declares its own columns and metrics, so an
+experiment on v1 starts from the v1 conversion and one on v2 from the v2 one.
 
 | Column | v1 | v2 |
 |---|---|---|
@@ -124,10 +133,11 @@ row). The default conversion reads v2; to run v1, point `latency` at
 
 ## 4. The default metrics, one by one
 
-The default data conversion
-([defaultDataConversion.ts](../../gui/simlab/src/services/defaultDataConversion.ts),
-mirrored by [util/create_exp.py](../../util/create_exp.py); a test checks that the two
-lists are equal) defines 16 metrics. "Reads" is the CSV column; the quantity is the
+The conversion firmware v2 declares
+([its manifest](../../firmware/rpl-udp-csma-v2/simlab-metrics.json), mirrored by
+[util/create_exp.py](../../util/create_exp.py); a test checks that the two lists are
+equal) defines 16 metrics; it is what an experiment on v2 starts from, and the
+"default conversion" below. "Reads" is the CSV column; the quantity is the
 aggregate over the whole simulation. The wizard's default objectives are `latency`
 (minimise), `power_mw` (minimise) and `throughput` (maximise).
 
@@ -578,11 +588,13 @@ congestion while the network formed.
   `firmware/` with `python upload-firmware.py rpl-udp-csma-v2 rpl-udp-tsch-v2`. Compare a v1
   result with a v2 one only after replaying a sample of the v1 individuals under v2: the
   objective values change, and so may the ordering the optimiser saw.
-- **Running v1 with the wizard.** The default conversion reads v2. Under v1, in step 5:
-  point `latency`, `latency_mean` and `latency_p95` at `rtt_latency`; and in step 4
-  replace the `power_mw` objective with `energy`, since v1 prints no `energy_time_ms`.
-  Otherwise those metrics are NaN. `delivery_ratio` means nothing under v1: its
-  `server_received` counts pongs, so the ratio can exceed 1.
+- **Running v1 with the wizard.** Choose a v1 firmware: the conversion comes from its
+  manifest (`latency` is the mean of `rtt_latency`, as the finished experiments had it),
+  and the objectives v1 cannot give, such as `power_mw` (v1 prints no
+  `energy_time_ms`), are not offered. The manifest leaves `delivery_ratio` out: under
+  v1, `server_received` counts pongs, so the ratio could exceed 1. v1 and v2 cannot be
+  mapped to the two protocols of one experiment
+  ([FIRMWARE_MANIFEST.md](FIRMWARE_MANIFEST.md)).
 
 ## 10. Checking a metric yourself
 
@@ -599,6 +611,6 @@ metric is finite, that `latency` is the median of the per-report delays, that
 throughput counts every report and only reports, that the byte counters accumulate,
 that `power_mw` is energy over the time it covers, that `node_coverage` counts the nodes
 heard from over the nodes deployed, and that there is exactly one latency column,
-measured on the simulation clock, with no probes. It also checks that the GUI and
-`util/create_exp.py` define the same default conversion and that the root prints every
-column it reads.
+measured on the simulation clock, with no probes.
+`pylib/tests/test_firmware_manifests.py` checks that each manifest lists exactly the
+columns its root prints and that `util/create_exp.py` sends the v2 conversion.

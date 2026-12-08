@@ -171,6 +171,7 @@ sequenceDiagram
 | --- | --- | --- |
 | [Métricas do firmware](docs/markdown/FIRMWARE_METRICS.md) | Como cada métrica de rede é obtida e o que ela sustenta | Referência |
 | [Rastreabilidade de firmware](docs/markdown/FIRMWARE_TRACEABILITY.md) | A cópia do firmware por experimento | Referência |
+| [Manifesto do firmware](docs/markdown/FIRMWARE_MANIFEST.md) | O que um firmware declara medir, e as regras que um experimento deve cumprir | Referência |
 | [Métricas de execução](docs/markdown/RUNTIME_METRICS.md) | Telemetria de CPU/memória por experimento | Referência |
 | [Ciclo de status](docs/markdown/STATUS_LIFECYCLE.md) | Os status de experimentos, gerações e simulações: quem muda cada um e o que um cliente pode mudar | Referência |
 | [Modo sintético](docs/markdown/SYNTHETIC_MODE.md) | Benchmarks e indicadores de convergência | Referência |
@@ -317,8 +318,9 @@ curl --cacert nginx/certs/simlab.crt \
 
 Um **repositório de fontes** guarda os arquivos que são copiados para o
 container Cooja e compilados lá: `root.c`, `node.c`, seus cabeçalhos e o
-`Makefile`. Os arquivos `.csc` e de posições são gerados pelo mo-engine e não
-são enviados.
+`Makefile`, além do manifesto de métricas `simlab-metrics.json`: sem ele, o
+SimLab não oferece o firmware ([Manifesto do firmware](docs/markdown/FIRMWARE_MANIFEST.md)).
+Os arquivos `.csc` e de posições são gerados pelo mo-engine e não são enviados.
 
 Use a página **Sources**, `POST /api/v1/sources/`, ou o script que registra os
 repositórios deste projeto (requer `requests`):
@@ -326,6 +328,9 @@ repositórios deste projeto (requer `requests`):
 ```bash
 python firmware/upload-firmware.py rpl-udp-csma-v2 rpl-udp-tsch-v2
 ```
+
+Repositórios registrados antes dos manifestos recebem o seu uma vez com
+`python util/backfill_firmware_manifest.py --apply`.
 
 ### 3. Criar e Iniciar um Experimento
 
