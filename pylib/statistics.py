@@ -195,11 +195,8 @@ def _require_column(df: pd.DataFrame, col: str, name: str, log: Logger) -> bool:
     return True
 
 
-#: Kinds that divide by a second column, named in the item's "denominator".
-RATIO_KINDS = {"ratio_sum", "ratio_sum_max"}
-
-#: Kinds that count or add up what was reported: with no report, 0.
-COUNTING_KINDS = {"sum_all", "sum_max", "sum_last_minus_first", "sum_rate"}
+# Named in pylib/metric_kinds.py, which the REST API reads without pandas.
+from pylib.metric_kinds import COUNTING_KINDS, RATIO_KINDS  # noqa: E402
 
 
 def _nothing_reported(item: dict[str, Any], ctx: dict[str, Any]) -> float:

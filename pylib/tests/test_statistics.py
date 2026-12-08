@@ -270,3 +270,9 @@ def test_the_gui_offers_exactly_the_kinds_the_evaluator_knows():
     offered = set(re.findall(r'\{ value: "(\w+)"', ts.read_text()))
     assert offered, "could not read the kinds from metricKinds.ts"
     assert offered == set(STAT_DISPATCH)
+
+
+def test_the_kind_names_the_api_checks_are_the_kinds_the_evaluator_knows():
+    from pylib.metric_kinds import COUNTING_KINDS, KINDS, RATIO_KINDS
+    assert KINDS == set(STAT_DISPATCH)
+    assert RATIO_KINDS <= KINDS and COUNTING_KINDS <= KINDS

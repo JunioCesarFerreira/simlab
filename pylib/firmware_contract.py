@@ -21,7 +21,7 @@ import copy
 import json
 from typing import Any, Mapping, Optional, Sequence
 
-from pylib.statistics import RATIO_KINDS, STAT_DISPATCH
+from pylib.metric_kinds import KINDS, RATIO_KINDS
 
 #: The file, in a firmware's source repository, that declares what it prints.
 MANIFEST_FILE = "simlab-metrics.json"
@@ -105,7 +105,7 @@ def _metric_problems(item: Any, columns: Optional[set[str]], at: str) -> list[st
     if not _is_name(item.get("name")):
         problems.append(f"{at}.name must be a non-empty name")
     kind = item.get("kind")
-    if kind not in STAT_DISPATCH:
+    if kind not in KINDS:
         problems.append(f"{at}.kind '{kind}' is not a kind the evaluator knows")
     if not _is_name(item.get("column")):
         problems.append(f"{at}.column must be a non-empty name")
@@ -289,7 +289,7 @@ def conversion_problems(
             if not isinstance(item, Mapping):
                 problems.append(f"{at} must be an object")
                 continue
-            if item.get("kind") not in STAT_DISPATCH:
+            if item.get("kind") not in KINDS:
                 problems.append(f"{at}.kind '{item.get('kind')}' is not a kind the evaluator knows")
             if item.get("kind") in RATIO_KINDS and not item.get("denominator"):
                 problems.append(f"{at}: a {item.get('kind')} needs a denominator column")
