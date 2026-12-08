@@ -13,6 +13,7 @@ Utility tools for development and experiment management.
 | [`register_host.py`](#register_hostpy--register-a-remote-cooja-host) | Register and manage Cooja hosts | MongoDB |
 | [`backfill_dodag.py`](#backfill_dodagpy--recompute-dodag-summaries) | Recompute DODAG summaries | MongoDB, with `--apply` |
 | [`recover_result.py`](#recover_resultpy--recover-a-result-that-was-produced-and-never-collected) | Resolve a result that was not collected | MongoDB, GridFS |
+| [`backfill_firmware_manifest.py`](#backfill_firmware_manifestpy--give-old-repositories-their-manifest) | Give repositories registered before the manifests their `simlab-metrics.json` | through the API, with `--apply` |
 
 ## Before running
 
@@ -243,6 +244,34 @@ Two limits worth knowing in automation: `--limit` applies *before* the
 eligibility filters, so a small limit can examine a batch and change nothing;
 and an individual log that fails to parse is reported but does not change the
 exit status.
+
+---
+
+### `backfill_firmware_manifest.py` — Give old repositories their manifest
+
+SimLab offers a firmware only when its repository has a valid
+`simlab-metrics.json` ([FIRMWARE_MANIFEST.md](../docs/markdown/FIRMWARE_MANIFEST.md)).
+Repositories uploaded before the manifests have none, so they drop out of
+every choice until they get one. Run this once after deploying the manifests,
+before anyone launches an experiment.
+
+```bash
+python util/backfill_firmware_manifest.py                    # report only
+python util/backfill_firmware_manifest.py --apply            # upload
+python util/backfill_firmware_manifest.py --ignore project-conf.h   # see below
+```
+
+For each repository without a manifest, it downloads the repository and
+compares its files with each directory of `firmware/`. Only a repository
+whose files are, byte for byte, the files of exactly one directory gets that
+directory's manifest, uploaded through `POST /sources/{id}/files` (the API
+validates it). Everything else is reported with the closest directory and the
+files that differ, and left alone: write its manifest by hand.
+
+`--ignore NAME` leaves a file out of the comparison. A v2 repository uploaded
+before the 64-entry tables differs from `firmware/` only in `project-conf.h`,
+which does not change what the root prints; that is the case it is for.
+Needs `requests` and the same settings as `firmware/upload-firmware.py`.
 
 ---
 
