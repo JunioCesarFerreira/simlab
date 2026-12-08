@@ -132,11 +132,44 @@ class SimulationRepository:
             return None
         return picture if isinstance(picture, ObjectId) else ObjectId(str(picture))
 
-    def update_status(self, sim_id: str, status: str):
+    def abandon(self, sim_id: ObjectId, system_message: str) -> Optional[dict]:
+        """Fail a ``Running`` simulation on an operator's decision, and revoke its attempt.
+
+        The one status a client may write on a simulation (``PATCH
+        /simulations/{id}/status`` with ``Error``), for a run whose host is
+        gone for good: the reconciliation never fails a run it cannot reach,
+        so without this the simulation — and with it its generation and its
+        experiment — would wait for ever.
+
+        Only from ``Running``, in one conditional write. A published result is
+        final, and a ``Waiting`` simulation is the dispatcher's: it may be
+        placed between a read and this write.
+
+        The attempt is revoked in the same write, as in :meth:`expire_attempt`.
+        The master-node's writes compare ``_id`` and ``attempt_id`` only, so a
+        follower that reconnects later would otherwise publish over the
+        decision — ``Done`` after the engine has already repeated the replica.
+        With it cleared, that publish matches nothing and the late result is
+        discarded.
+
+        Replaced ``update_status``, an unconditional ``$set`` that let a client
+        move any simulation to any status.
+
+        Returns the document as it was *before* the write (its
+        ``generation_id`` and ``attempt_id``), or ``None`` when nothing
+        matched: no such simulation, or one that is not ``Running``.
+        """
         with self.connection.connect() as db:
-            db["simulations"].update_one(
-                {"_id": ObjectId(sim_id)},
-                {"$set": {"status": status}}
+            return db["simulations"].find_one_and_update(
+                {"_id": sim_id, "status": EnumStatus.RUNNING},
+                {"$set": {
+                    "status": EnumStatus.ERROR,
+                    "end_time": utc_now(),
+                    "system_message": system_message,
+                    "attempt_id": None,
+                }},
+                projection={"generation_id": 1, "attempt_id": 1},
+                return_document=ReturnDocument.BEFORE,
             )
 
     def _attempt_filter(
@@ -273,10 +306,18 @@ class SimulationRepository:
 
         Used by the stale-reservation sweep, which is the one place that ends
         an attempt the owner may still believe in.
+
+        Never over a published result — the invariant :meth:`mark_error`
+        keeps, and which this write lacked. The sweep acts on a reservation
+        that is still ``reserved``, and one stays that way while its run goes
+        on if the write that promotes it failed; the run can then publish
+        ``Done`` an instant before the sweep frees the container, and the
+        expiry would have turned that result into ``Error``.
         """
         with self.connection.connect() as db:
             res = db["simulations"].update_one(
-                {"_id": sim_id, "attempt_id": attempt_id},
+                {"_id": sim_id, "attempt_id": attempt_id,
+                 "status": {"$ne": EnumStatus.DONE}},
                 {"$set": {
                     "status": EnumStatus.ERROR,
                     "end_time": utc_now(),
@@ -285,6 +326,74 @@ class SimulationRepository:
                 }},
             )
             return res.modified_count > 0
+
+    #: What "no artifacts attached" looks like: never written, ``null``, or the
+    #: empty string the engine creates a simulation with.
+    _NO_ARTIFACT = {"$in": [None, ""]}
+
+    def keep_late_result(
+        self,
+        sim_id: ObjectId,
+        attempt_id: str,
+        *,
+        log_id: Optional[ObjectId],
+        csv_id: Optional[ObjectId],
+        partial_metrics: Optional[dict[str, float]],
+        late: dict[str, Any],
+    ) -> bool:
+        """Attach a result that came back after its simulation was failed.
+
+        A simulation can be decided before its run is over: the run exceeded
+        ``SIM_TIMEOUT_SEC`` while its host was silent, or an operator abandoned
+        it, or the sweep expired its attempt. When the run then finishes and
+        its testlog is brought back, the replica has already been repeated
+        (``clone_for_retry`` makes a new document) or is about to be, so the
+        result must not be published: publishing it would count the seed twice
+        and rewrite a decision the engine has acted on.
+
+        It is kept instead, the way an unconfirmed result is kept: the testlog
+        and the CSV are attached, the metrics go to ``partial_metrics`` (which
+        the objective aggregation does not read), the status stays ``Error``
+        and ``system_message`` keeps saying why. ``late_result`` records which
+        attempt produced it and when it came back.
+
+        One conditional write, and every condition is load-bearing:
+
+        * ``Error`` — never over a published result, and never onto a
+          simulation that was re-queued and is running again;
+        * the attempt is this one, or was revoked (``None``: abandoned or
+          expired) — never onto a failure another attempt recorded;
+        * no artifacts and no late result yet — never over what is attached.
+
+        The caller has established that the bytes are this attempt's: the run
+        directory named it after the download.
+
+        Returns whether the result was attached. ``False`` leaves the document
+        untouched, and the caller still holds the blobs it stored.
+        """
+        fields: dict[str, Any] = {
+            "late_result": {
+                **late, "attempt_id": attempt_id, "collected_at": utc_now()},
+        }
+        if log_id is not None:
+            fields["log_cooja_id"] = log_id
+        if csv_id is not None:
+            fields["csv_log_id"] = csv_id
+        if partial_metrics is not None:
+            fields["partial_metrics"] = partial_metrics
+            fields["partial"] = True
+        with self.connection.connect() as db:
+            res = db["simulations"].update_one(
+                {
+                    "_id": sim_id,
+                    "status": EnumStatus.ERROR,
+                    "attempt_id": {"$in": [attempt_id, None]},
+                    "log_cooja_id": self._NO_ARTIFACT,
+                    "late_result": None,
+                },
+                {"$set": fields},
+            )
+            return res.matched_count > 0
 
     def requeue(self, sim_id: ObjectId, attempt_id: str, reason: str) -> bool:
         """Put a simulation back in the queue, losing its placement.
@@ -374,7 +483,7 @@ class SimulationRepository:
         "partial", "dodag", "attempt_id", "remote_pid", "assigned_at",
         "assigned_host_id", "assigned_host_name", "assigned_resource_id",
         "assigned_resource_name", "assigned_container_id", "unfetched_result",
-        "retry_round", "recovered_result",
+        "retry_round", "recovered_result", "late_result",
     )
 
     def clone_for_retry(

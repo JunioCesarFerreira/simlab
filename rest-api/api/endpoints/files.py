@@ -6,8 +6,9 @@ import tempfile
 import zipfile
 import mimetypes
 from datetime import datetime
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from fastapi.responses import FileResponse
 from bson import ObjectId, errors as bson_errors
 from gridfs.errors import NoFile
@@ -226,10 +227,13 @@ def download_experiment_topologies_zip(
 def download_experiment_firmware_zip(
     experiment_id: str,
     background_tasks: BackgroundTasks,
+    run: Optional[int] = Query(None, ge=1, description=(
+        "Which execution: an archived run's number (1, 2, …) or the current "
+        "one's; the current one when left out")),
     factory: MongoRepository = Depends(get_factory)
 ):
     """
-    Download the firmware captured for an experiment as a ZIP.
+    Download the firmware captured for an experiment (or one of its runs) as a ZIP.
     Structure: {repository_name}/{file_name}, plus a MANIFEST.json recording
     the GridFS ids and sha256 of every file — the evidence of what ran.
     """
@@ -238,7 +242,7 @@ def download_experiment_firmware_zip(
     except bson_errors.InvalidId:
         raise HTTPException(status_code=400, detail="Invalid experiment_id")
 
-    snapshot = factory.experiment_repo.get_firmware_snapshot(experiment_id)
+    snapshot = factory.experiment_repo.get_firmware_snapshot(experiment_id, run=run)
     if not snapshot:
         raise HTTPException(status_code=404, detail="No firmware snapshot for this experiment")
 
@@ -252,10 +256,13 @@ def download_experiment_firmware_zip(
     work_dir = tempfile.mkdtemp(prefix="simlab_firmware_")
     files_dir = os.path.join(work_dir, "files")
     os.makedirs(files_dir, exist_ok=True)
-    zip_path = os.path.join(work_dir, f"{experiment_id}_firmware.zip")
+    archive_name = (f"{experiment_id}_firmware.zip" if run is None
+                    else f"{experiment_id}_run{run}_firmware.zip")
+    zip_path = os.path.join(work_dir, archive_name)
 
     manifest: dict = {
         "experiment_id": experiment_id,
+        "run": run,
         "status": snapshot.get("status", ""),
         "captured_at": _iso(snapshot.get("captured_at")),
         "schema_version": snapshot.get("schema_version"),
@@ -308,7 +315,7 @@ def download_experiment_firmware_zip(
         raise HTTPException(status_code=500, detail=str(e))
 
     background_tasks.add_task(shutil.rmtree, work_dir, True)
-    return FileResponse(zip_path, filename=f"{experiment_id}_firmware.zip",
+    return FileResponse(zip_path, filename=archive_name,
                         media_type="application/zip", background=background_tasks)
 
 

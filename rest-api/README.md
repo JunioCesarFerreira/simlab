@@ -217,13 +217,61 @@ credentials passed review once.
 
 | Route | Accepts |
 |---|---|
+| `POST /experiments/`, `POST /simulations/` | a new document only in `Waiting` (422 otherwise) |
 | `PUT /experiments/{id}` | `name` only (a non-empty string). Everything else is the engine's |
-| `PATCH /experiments/{id}/status` | `Cancelled` from `Waiting` or `Running`; `Waiting` from `Done`, `Error` or `Cancelled`. `Running`, `Done` and `Error` are the engine's (422); any other move is 409, and asking for the current status is a no-op |
+| `PATCH /experiments/{id}/status` | `Cancelled` from `Waiting` or `Running`; `Waiting` from `Done`, `Error` or `Cancelled` |
 | `PUT /simulations/{id}` | `system_message` only. Status, metrics and files are the master-node's |
-| `PATCH /simulations/{id}/status`, `PATCH /generations/{id}/status` | one of the five statuses (422 otherwise) |
+| `PATCH /simulations/{id}/status` | `Error` from `Running` only: abandoning a run whose host is gone for good |
 
-A running experiment cannot be put back to `Waiting`: the engine would start it
-a second time.
+Generations have no status route: their status is decided from their
+simulations, and nothing a client could set on one is safe.
+
+The two status routes answer alike:
+
+| Code | When |
+|---|---|
+| **200** | The move was made. Asking for the status the document already has is a no-op |
+| **400** | The id is not an id |
+| **404** | No such document |
+| **409** | The move is not allowed from the current status; the detail says where it is allowed from |
+| **422** | The value is not a status, or the status is a service's to set |
+
+The write is conditional on the status it starts from, so a status that
+changes between the request and the write is never overwritten. The rules are
+in `api/status_rules.py`. [Status lifecycle](../docs/markdown/STATUS_LIFECYCLE.md)
+has the diagrams of every transition, with who makes each one.
+
+**Experiments.** A running experiment cannot be put back to `Waiting`: the
+engine would start it a second time. Put back from `Done`, `Error` or
+`Cancelled`, an experiment is *continued* from its last generation, not started
+over, and the run that finished is **archived** in the same write: its start
+and end, its status and message, its firmware snapshot and its runtime metrics
+become an entry of `runs` (numbered from 1), and the next run records its own.
+`GET /experiments/{id}` returns `runs`. The firmware routes, the firmware ZIP
+and the runtime-metrics series take `?run=K` to read an archived run instead
+of the current one.
+
+**Abandoning a simulation** (`Error`, from `Running`) is for a run whose host
+will not come back. The reconciliation never fails a run it cannot reach, so
+without this the simulation, its generation and its experiment would wait
+forever. The same write does two more things:
+
+- it revokes the attempt (`attempt_id` cleared), so a follower that reaches
+  the host later cannot publish over the decision. Its result is kept on the
+  simulation instead — testlog and CSV attached, metrics in
+  `partial_metrics`, status still `Error` — and `late_result` says so; the
+  simulation routes return it;
+- it closes the generation if nothing else in it is active.
+
+While the host may still answer, do not abandon its runs: their results are
+still there to be collected.
+
+Everything else about simulations and generations is the services'. The
+routes used to write any status from any status, which let a `Running`
+simulation be queued and run a second time, a published result be turned into
+`Error`, and a generation be set to `Done` so that the engine evolved from
+whatever results existed. The generation route was then removed: no client
+used it.
 
 `GET /files/simulations/{id}/topology` serves the topology picture, which is
 stored on the simulation's individual.

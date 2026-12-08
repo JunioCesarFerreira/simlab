@@ -13,7 +13,9 @@ the shape of the remote shell is asserted explicitly:
 import pytest
 
 from lib.detached import (
+    ATTEMPT_FILE,
     EXIT_FILE,
+    IDENT_FILE,
     OUT_FILE,
     PGID_FILE,
     PID_FILE,
@@ -22,8 +24,14 @@ from lib.detached import (
     DetachedRunError,
     LaunchUnconfirmed,
     RunHandle,
+    attempt_tag,
+    build_dir_inspect_command,
+    build_inspect_command,
     build_launch_command,
+    build_live_check_command,
     build_poll_command,
+    is_foreign,
+    parse_inspect_output,
     parse_poll_output,
 )
 from lib.transport.base import ExecResult
@@ -32,8 +40,10 @@ REMOTE_DIR = "/opt/contiki-ng/tools/cooja"
 JAVA = "/opt/java/openjdk/bin/java -jar build/libs/cooja.jar --no-gui simulation.csc"
 
 
-def status(exit_code="-", alive=1, size=0, log="") -> str:
+def status(exit_code="-", alive=1, size=0, log="", attempt=None) -> str:
     line = f"{STATUS_PREFIX} {exit_code} {alive} {size}"
+    if attempt is not None:
+        line += f" {attempt}"
     return f"{line}\n{log}"
 
 
@@ -143,6 +153,34 @@ class TestLaunchCommand:
         command = build_launch_command(JAVA, remote_dir=REMOTE_DIR)
         assert f"{JAVA} > {OUT_FILE} 2>&1 &" in command
 
+    def test_the_attempt_is_written_before_anything_starts(self):
+        """A pid of this launch is never visible without the attempt beside it."""
+        command = build_launch_command(JAVA, remote_dir=REMOTE_DIR, attempt_id="a1b2")
+        assert f"printf '%s\\n' a1b2 > {ATTEMPT_FILE} && " in command
+        assert command.index(ATTEMPT_FILE + " &&") < command.index("setsid")
+
+    def test_no_attempt_writes_no_tag(self):
+        command = build_launch_command(JAVA, remote_dir=REMOTE_DIR)
+        assert f"> {ATTEMPT_FILE}" not in command
+
+    def test_the_previous_runs_records_are_removed_with_the_rest(self):
+        command = build_launch_command(JAVA, remote_dir=REMOTE_DIR, attempt_id="a1")
+        assert f"{PGID_FILE} {ATTEMPT_FILE} {IDENT_FILE} &&" in command
+
+    def test_the_identity_is_recorded_before_the_pid(self):
+        """Boot id and both start times, so a later look can tell this run's
+        processes from whatever is later given the same numbers."""
+        command = build_launch_command(JAVA, remote_dir=REMOTE_DIR)
+        assert "/proc/sys/kernel/random/boot_id" in command
+        assert "L=$(st $$); S=$(st $!)" in command
+        assert command.index(f"> {IDENT_FILE}") < command.index(f"echo $! > {PID_FILE}")
+
+    def test_the_inner_script_has_no_single_quote(self):
+        # It travels inside shlex.quote's single quotes; one inside would be
+        # escaped into `'"'"'`, which works but hides the script from review.
+        command = build_launch_command(JAVA, remote_dir=REMOTE_DIR)
+        assert "\\'" not in command and "'\"'\"'" not in command
+
 
 # ── The poll shell ───────────────────────────────────────────────────────────
 
@@ -167,6 +205,63 @@ class TestPollCommand:
         # A burst of output must not be pulled into memory in one go.
         assert "head -c 1024" in build_poll_command(
             1, remote_dir=REMOTE_DIR, max_chunk=1024)
+
+    def test_the_attempt_travels_in_the_status_line(self):
+        command = build_poll_command(1, remote_dir=REMOTE_DIR)
+        assert f"head -c 64 {ATTEMPT_FILE}" in command
+        assert "tr -cd 'A-Za-z0-9_-'" in command
+        assert '${N:-0} ${T:--}"' in command
+
+    def test_alive_is_kill_0_unless_the_number_changed_hands(self):
+        command = build_poll_command(1, remote_dir=REMOTE_DIR)
+        assert 'live "$P" "$RC"' in command
+        assert f"read RB RL RC < {IDENT_FILE}" in command
+
+
+class TestInspectCommands:
+    def test_the_start_is_compared_only_for_the_recorded_pid(self):
+        """The recorded start belongs to run.pid's number, not to any pid."""
+        command = build_inspect_command(4242, remote_dir=REMOTE_DIR)
+        assert f'[ "$(cat {PID_FILE} 2>/dev/null)" = "$P" ] || RC=-' in command
+        assert 'live "$P" "$RC"' in command
+
+    @pytest.mark.parametrize("build", [
+        lambda: build_inspect_command(4242, remote_dir=REMOTE_DIR),
+        lambda: build_dir_inspect_command(remote_dir=REMOTE_DIR),
+    ])
+    def test_both_inspections_report_the_attempt(self, build):
+        assert '${T:--}"' in build()
+
+    def test_the_live_check_ignores_a_number_that_changed_hands(self):
+        """After a container restart, sshd can hold the number run.pid names.
+        Read as a live run, it held the worker for good."""
+        assert 'live "$P" "$RC"' in build_live_check_command(remote_dir=REMOTE_DIR)
+
+    def test_an_inspection_carries_the_attempt(self):
+        state = parse_inspect_output(f"{STATUS_PREFIX} 0 0 12 a1b2\n")
+        assert state.attempt == "a1b2" and state.finished and state.testlog_bytes == 12
+
+    def test_an_older_answer_has_no_attempt(self):
+        assert parse_inspect_output(f"{STATUS_PREFIX} 0 0 12\n").attempt is None
+
+
+class TestAttemptTags:
+    def test_a_uuid_hex_is_its_own_tag(self):
+        assert attempt_tag("8f14e45fceea167a5a36dedd4bea2543") == \
+            "8f14e45fceea167a5a36dedd4bea2543"
+
+    def test_what_the_shell_would_strip_is_stripped_here_too(self):
+        assert attempt_tag("a b;c$(d)") == "abcd"
+        assert attempt_tag("") is None and attempt_tag(None) is None
+
+    @pytest.mark.parametrize("recorded, expected, foreign", [
+        ("a1", "a1", False),
+        ("a2", "a1", True),
+        (None, "a1", False),     # a directory written before tags existed
+        ("a1", None, False),     # a caller with no attempt (synthetic)
+    ])
+    def test_only_a_different_recorded_tag_is_foreign(self, recorded, expected, foreign):
+        assert is_foreign(recorded, expected) is foreign
 
 
 class TestParsePoll:
@@ -201,6 +296,14 @@ class TestParsePoll:
     def test_garbage_is_refused_rather_than_guessed(self):
         with pytest.raises(DetachedRunError, match="unexpected status line"):
             parse_poll_output("bash: setsid: command not found\n")
+
+    def test_the_attempt_is_read(self):
+        assert parse_poll_output(status(attempt="a1b2")).attempt == "a1b2"
+
+    def test_no_attempt_reads_as_none(self):
+        assert parse_poll_output(status(attempt="-")).attempt is None
+        # An answer from a shell composed before the field existed.
+        assert parse_poll_output(status()).attempt is None
 
 
 # ── Launching ────────────────────────────────────────────────────────────────
@@ -259,6 +362,34 @@ class TestLaunch:
             f"cat {PGID_FILE}" in c and "kill -TERM" in c
             for c in transport.commands
         ), transport.commands
+
+    def test_a_pid_counts_only_beside_this_attempts_tag(self):
+        """The launch runs in the background: a read that overtakes it finds
+        the previous run's run.pid — dead — and recorded it as this run's."""
+        transport = FakeTransport([
+            ExecResult(0, "launched", ""),
+            ExecResult(0, "77 old-attempt\n", ""),   # the previous run's
+            ExecResult(0, "77 -\n", ""),             # removed, tag not yet written
+            ExecResult(0, "4242 new-attempt\n", ""),
+        ])
+        run = build_run(transport, attempt_id="new-attempt")
+        assert run.launch(JAVA).pid == 4242
+
+    def test_without_an_attempt_any_pid_is_taken(self):
+        transport = FakeTransport([
+            ExecResult(0, "launched", ""), ExecResult(0, "77 whoever\n", "")])
+        assert build_run(transport).launch(JAVA).pid == 77
+
+    def test_an_untagged_directory_is_not_assumed_stopped(self):
+        """No tag after the pid wait: the background launch may not have run
+        yet, so nothing is assumed about it and the worker is held."""
+        transport = FakeTransport([ExecResult(0, "launched", "")])
+        transport.default = ExecResult(0, f"{STATUS_PREFIX}-unknown", "")
+        with pytest.raises(LaunchUnconfirmed):
+            build_run(transport, attempt_id="a1").launch(JAVA)
+        stop = transport.commands[-1]
+        assert '[ -z "$T" ]' in stop and '[ "$T" != a1 ]' in stop
+        assert 'other "$G" "$RL"' in stop
 
     def test_a_failing_launch_surfaces_the_stderr(self):
         transport = FakeTransport([ExecResult(127, "", "setsid: not found")])
@@ -384,6 +515,36 @@ class TestWait:
 
         assert outcome.completed is False
 
+    def test_a_directory_taken_by_another_attempt_ends_the_following(self):
+        """Its exit code and testlog would otherwise be read as this run's."""
+        transport = FakeTransport([
+            ExecResult(0, "launched", ""), ExecResult(0, "100 mine\n", ""),
+            ExecResult(0, status(alive=1, attempt="mine", log="ours"), ""),
+            ExecResult(0, status(exit_code="0", alive=0, attempt="theirs",
+                                 log="theirs"), ""),
+        ])
+        run = build_run(transport, attempt_id="mine")
+        run.launch(JAVA)
+        seen: list[str] = []
+
+        outcome = run.wait(timeout_sec=1000, on_output=seen.append)
+
+        assert outcome.foreign is True and outcome.completed is False
+        assert "theirs" in outcome.message
+        # Their log is not relayed as ours, and nothing was signalled.
+        assert seen == ["ours"]
+        assert not any("kill -TERM" in c for c in transport.commands)
+
+    def test_an_untagged_answer_is_followed_as_before(self):
+        transport = FakeTransport([
+            ExecResult(0, "launched", ""), ExecResult(0, "100 mine\n", ""),
+            ExecResult(0, status(exit_code="0", alive=0), ""),
+        ])
+        run = build_run(transport, attempt_id="mine")
+        run.launch(JAVA)
+
+        assert run.wait(timeout_sec=1000).completed is True
+
     def test_waiting_before_launching_is_refused(self):
         with pytest.raises(DetachedRunError, match="nothing has been launched"):
             build_run(FakeTransport()).wait(timeout_sec=10)
@@ -500,8 +661,36 @@ class TestTerminate:
         run.terminate(grace_sec=1)
 
         command = transport.commands[-1]
-        assert "G=4242" in command
-        assert "kill -TERM 4242" in command
+        assert "P=4242" in command
+        assert '[ -n "$G" ] || G=$P' in command
+        assert 'kill -TERM "$P"' in command
+
+    def test_a_number_that_changed_hands_is_not_signalled(self):
+        """After a container restart the recorded numbers are handed out again.
+
+        A leader or a pid whose recorded start time no longer matches is
+        dropped from the signals: `other` decides it, before any `kill`.
+        """
+        run, transport = self._launched(ExecResult(0, GONE, ""))
+        run.terminate(grace_sec=1)
+
+        command = transport.commands[-1]
+        assert 'other "$G" "$RL"' in command and 'other "$P" "$RC"' in command
+        assert command.index('other "$G"') < command.index("kill -TERM")
+        # The start recorded is the pid in run.pid's; another number has none.
+        assert f'[ "$(cat {PID_FILE} 2>/dev/null)" = "$P" ] || RC=-' in command
+
+    def test_a_directory_of_another_attempt_is_not_stopped(self):
+        transport = FakeTransport([
+            ExecResult(0, "launched", ""), ExecResult(0, "4242 attempt-A\n", ""),
+            ExecResult(0, f"{STATUS_PREFIX}-foreign", "")])
+        run = build_run(transport, attempt_id="attempt-A")
+        run.launch(JAVA)
+
+        assert run.terminate(grace_sec=1) is False
+        command = transport.commands[-1]
+        assert '[ "$T" != attempt-A ]' in command
+        assert command.index("$T") < command.index("kill -TERM")
 
     def test_something_left_alive_is_not_a_success(self):
         """The old version reported success whenever the command executed.

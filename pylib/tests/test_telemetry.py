@@ -155,18 +155,36 @@ class TestArtifactRoundTrip:
 class FakeExperimentRepo:
     def __init__(self):
         self.blocks: dict[str, dict] = {}
+        self.writes: list[tuple[str, str | None]] = []
+        self._claims = 0
 
-    def claim_runtime_metrics_collection(self, experiment_id, started_at, finished_at):
-        # Mirrors the real atomic claim: succeeds only when no block exists yet.
-        if experiment_id in self.blocks:
-            return False
+    def _claim(self, experiment_id, started_at, finished_at) -> str:
+        self._claims += 1
+        claim_id = f"claim-{self._claims}"
         self.blocks[experiment_id] = {
             "status": "collecting", "started_at": started_at,
             "finished_at": finished_at, "claimed_at": datetime.now(),
+            "claim_id": claim_id,
         }
-        return True
+        return claim_id
 
-    def set_runtime_metrics(self, experiment_id, block):
+    def claim_runtime_metrics_collection(self, experiment_id, started_at, finished_at,
+                                         retry=False):
+        # Mirrors the real atomic claim: a missing block, or a retryable one
+        # when retrying.
+        block = self.blocks.get(experiment_id)
+        if retry:
+            if not block or block.get("status") not in ("unavailable", "failed"):
+                return None
+        elif block is not None:
+            return None
+        return self._claim(experiment_id, started_at, finished_at)
+
+    def force_runtime_metrics_claim(self, experiment_id, started_at, finished_at):
+        return self._claim(experiment_id, started_at, finished_at)
+
+    def set_runtime_metrics(self, experiment_id, block, *, claim_id=None):
+        self.writes.append((block.get("status"), claim_id))
         self.blocks[experiment_id] = block
         return True
 
@@ -254,6 +272,42 @@ class TestCollectAndStore:
         assert "artifact" not in block
         assert fake_mongo.fs_handler.uploads == []
 
+    def test_every_write_follows_the_claim(self, fake_mongo, monkeypatch):
+        """The block is written where its claim is. A run started again while
+        this collected moved the claim into ``runs``, and an unconditional
+        write would have landed on the next execution instead."""
+        assert self._run(fake_mongo, monkeypatch,
+                         FakePrometheusClient(_fake_results())) == "completed"
+
+        assert fake_mongo.experiment_repo.writes == [("completed", "claim-1")]
+
+    def test_a_forced_collection_follows_its_claim_too(self, fake_mongo, monkeypatch):
+        up = FakePrometheusClient(_fake_results(), available=False)
+        assert self._run(fake_mongo, monkeypatch, up, force=True) == "unavailable"
+
+        assert fake_mongo.experiment_repo.writes == [("unavailable", "claim-1")]
+
+    def test_the_sweep_retries_a_retryable_block_by_claiming_it(self, fake_mongo, monkeypatch):
+        down = FakePrometheusClient(_fake_results(), available=False)
+        assert self._run(fake_mongo, monkeypatch, down) == "unavailable"
+
+        up = FakePrometheusClient(_fake_results(), available=True)
+        monkeypatch.setattr(collector_mod, "PrometheusClient", lambda url: up)
+        status = collect_and_store(
+            fake_mongo, EXP_ID, START, END, prometheus_url="http://prom:9090",
+            step="15s", specs=SPECS, retry=True)
+
+        assert status == "completed"
+        assert fake_mongo.experiment_repo.writes[-1] == ("completed", "claim-2")
+
+    def test_a_retry_leaves_a_completed_block_alone(self, fake_mongo, monkeypatch):
+        up = FakePrometheusClient(_fake_results(), available=True)
+        assert self._run(fake_mongo, monkeypatch, up) == "completed"
+
+        assert collect_and_store(
+            fake_mongo, EXP_ID, START, END, prometheus_url="http://prom:9090",
+            step="15s", specs=SPECS, retry=True) == "skipped"
+
     def test_force_retry_overwrites_and_completes(self, fake_mongo, monkeypatch):
         """A persisted 'unavailable' block is not re-collected by the automatic
         (claim) path, but force=True (the sweep/manual retry) overwrites it once
@@ -324,11 +378,11 @@ class TestSweepRetries:
         projection = collection.find.call_args.args[1]
         assert projection.get("runtime_metrics.status") == 1
 
-    def test_a_failed_block_is_forced_and_a_fresh_run_is_claimed(self, monkeypatch):
+    def test_a_failed_block_is_retried_and_a_fresh_run_is_claimed(self, monkeypatch):
         from pylib.telemetry import watcher
         calls = []
         monkeypatch.setattr(watcher, "_collect_later",
-                            lambda mongo, doc, delay, force=False: calls.append((doc["_id"], force)))
+                            lambda mongo, doc, delay, retry=False: calls.append((doc["_id"], retry)))
         mongo = SimpleNamespace(experiment_repo=SimpleNamespace(
             release_stale_runtime_metrics_claims=lambda before: 0,
             find_finished_runtime_metrics_to_collect=lambda cutoff: [

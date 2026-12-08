@@ -131,6 +131,24 @@ class PlacementDistributionDto(TypedDict, total=False):
     hosts: list[PlacementHostDto]
 
 
+class ExperimentRunDto(TypedDict, total=False):
+    """One earlier execution of the experiment, archived when it was run again.
+
+    Running an experiment again continues it from its last generation; what
+    belongs to one execution is kept here instead of being overwritten.
+    ``number`` counts executions from 1; the current one is ``len(runs) + 1``.
+    """
+    number: int
+    status: str
+    system_message: Optional[str]
+    start_time: Optional[datetime]
+    end_time: Optional[datetime]
+    resumed_at: Optional[datetime]
+    archived_at: Optional[datetime]
+    runtime_metrics: Optional[RuntimeMetricsDto]
+    firmware_snapshot: Optional[FirmwareSnapshotDto]
+
+
 class ExperimentDto(TypedDict):
     id: Optional[str]
     name: str
@@ -149,6 +167,8 @@ class ExperimentDto(TypedDict):
     analysis_files: NotRequired[dict[str, str]]
     runtime_metrics: NotRequired[Optional[RuntimeMetricsDto]]
     firmware_snapshot: NotRequired[Optional[FirmwareSnapshotDto]]
+    #: Earlier executions, oldest first; set by the API, never by a client.
+    runs: NotRequired[list[ExperimentRunDto]]
 
 
 class ExperimentFullDto(TypedDict):
@@ -168,6 +188,8 @@ class ExperimentFullDto(TypedDict):
     analysis_files: NotRequired[dict[str, str]]
     runtime_metrics: NotRequired[Optional[RuntimeMetricsDto]]
     firmware_snapshot: NotRequired[Optional[FirmwareSnapshotDto]]
+    #: Earlier executions, oldest first; set by the API, never by a client.
+    runs: NotRequired[list[ExperimentRunDto]]
     generations: list[GenerationDto]
 
 

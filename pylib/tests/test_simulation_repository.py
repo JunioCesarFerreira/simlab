@@ -230,6 +230,31 @@ class TestRequeue:
             coll.update_one.call_args.args[1]["$set"]["system_message"]
 
 
+def _matches(document: dict, flt: dict) -> bool:
+    """The subset of a MongoDB filter these writes use: equality, ``$ne`` and
+    ``$in``. As in MongoDB, a missing field compares as ``None``."""
+    for key, wanted in flt.items():
+        if isinstance(wanted, dict) and "$ne" in wanted:
+            if document.get(key) == wanted["$ne"]:
+                return False
+        elif isinstance(wanted, dict) and "$in" in wanted:
+            if document.get(key) not in wanted["$in"]:
+                return False
+        elif document.get(key) != wanted:
+            return False
+    return True
+
+
+def _applying(document: dict):
+    """An ``update_one`` that applies its ``$set`` to one in-memory document."""
+    def update_one(flt, update, **kwargs):
+        hit = _matches(document, flt)
+        if hit:
+            document.update(update["$set"])
+        return MagicMock(matched_count=int(hit), modified_count=int(hit))
+    return update_one
+
+
 class TestExpireAttempt:
     """Ending an attempt has to revoke it, not just mark an error.
 
@@ -258,7 +283,18 @@ class TestExpireAttempt:
         repo.expire_attempt(SIM_OID, ATTEMPT, "stale")
 
         assert coll.update_one.call_args.args[0] == {
-            "_id": SIM_OID, "attempt_id": ATTEMPT}
+            "_id": SIM_OID, "attempt_id": ATTEMPT,
+            "status": {"$ne": EnumStatus.DONE}}
+
+    def test_a_published_result_is_not_expired(self, simulations):
+        """The sweep frees a reservation still ``reserved`` — which one stays
+        if the write promoting it failed while its run went on to publish."""
+        repo, coll = simulations
+        document = {"_id": SIM_OID, "attempt_id": ATTEMPT, "status": "Done"}
+        coll.update_one.side_effect = _applying(document)
+
+        assert repo.expire_attempt(SIM_OID, ATTEMPT, "stale") is False
+        assert document["status"] == "Done"
 
     def test_a_newer_attempt_is_not_expired(self, simulations):
         repo, coll = simulations
@@ -274,21 +310,182 @@ class TestExpireAttempt:
         """
         repo, coll = simulations
         document = {"_id": SIM_OID, "attempt_id": ATTEMPT, "status": "Running"}
-
-        def update_one(flt, update, **kwargs):
-            matched = all(document.get(k) == v for k, v in flt.items())
-            if matched:
-                document.update(update["$set"])
-            return MagicMock(matched_count=int(matched),
-                             modified_count=int(matched))
-
-        coll.update_one.side_effect = update_one
+        coll.update_one.side_effect = _applying(document)
 
         assert repo.expire_attempt(SIM_OID, ATTEMPT, "stale") is True
         assert repo.mark_running(SIM_OID, attempt_id=ATTEMPT) is False
         assert repo.mark_done(
             SIM_OID, None, None, {}, attempt_id=ATTEMPT) is False
         assert document["status"] == EnumStatus.ERROR
+
+
+class TestAbandon:
+    """The one status a client may write on a simulation: Error, from Running.
+
+    It replaced ``update_status``, an unconditional ``$set`` the API exposed:
+    a Running simulation put back to Waiting would run twice, and a Done one
+    turned into Error would rewrite a published result.
+    """
+
+    def test_only_a_running_simulation_matches(self, simulations):
+        repo, coll = simulations
+        coll.find_one_and_update.return_value = {"_id": SIM_OID}
+
+        repo.abandon(SIM_OID, "abandoned")
+
+        assert coll.find_one_and_update.call_args.args[0] == {
+            "_id": SIM_OID, "status": EnumStatus.RUNNING}
+
+    def test_it_fails_the_run_and_revokes_its_attempt(self, simulations):
+        repo, coll = simulations
+        coll.find_one_and_update.return_value = {"_id": SIM_OID}
+
+        repo.abandon(SIM_OID, "abandoned")
+
+        sets = coll.find_one_and_update.call_args.args[1]["$set"]
+        assert sets["status"] == EnumStatus.ERROR
+        assert sets["system_message"] == "abandoned"
+        assert sets["attempt_id"] is None
+        assert sets["end_time"].tzinfo is not None
+
+    def test_it_answers_with_the_document_before_the_write(self, simulations):
+        """The caller needs the generation to close, and the attempt for the log."""
+        from pymongo import ReturnDocument
+
+        repo, coll = simulations
+        before = {"_id": SIM_OID, "generation_id": EXP_ID, "attempt_id": ATTEMPT}
+        coll.find_one_and_update.return_value = before
+
+        assert repo.abandon(SIM_OID, "abandoned") == before
+        assert (coll.find_one_and_update.call_args.kwargs["return_document"]
+                is ReturnDocument.BEFORE)
+
+    def test_a_simulation_that_is_not_running_is_left_alone(self, simulations):
+        repo, coll = simulations
+        coll.find_one_and_update.return_value = None
+
+        assert repo.abandon(SIM_OID, "abandoned") is None
+
+    def test_a_follower_that_reconnects_cannot_publish_over_it(self, simulations):
+        """End to end on one document, with the filters applied for real."""
+        repo, coll = simulations
+        document = {"_id": SIM_OID, "attempt_id": ATTEMPT, "status": "Running"}
+
+        def matches(flt):
+            return all(document.get(k) == v for k, v in flt.items())
+
+        def find_one_and_update(flt, update, **kwargs):
+            if not matches(flt):
+                return None
+            before = dict(document)
+            document.update(update["$set"])
+            return before
+
+        def update_one(flt, update, **kwargs):
+            hit = matches(flt)
+            if hit:
+                document.update(update["$set"])
+            return MagicMock(matched_count=int(hit), modified_count=int(hit))
+
+        coll.find_one_and_update.side_effect = find_one_and_update
+        coll.update_one.side_effect = update_one
+
+        assert repo.abandon(SIM_OID, "abandoned")["attempt_id"] == ATTEMPT
+        assert repo.mark_done(SIM_OID, None, None, {}, attempt_id=ATTEMPT) is False
+        assert document["status"] == EnumStatus.ERROR
+
+    def test_the_unconditional_status_write_is_gone(self):
+        assert not hasattr(SimulationRepository, "update_status")
+
+
+class TestKeepLateResult:
+    """A result that came back after its simulation was failed is kept, never published.
+
+    The replica has been repeated by then, or is about to be, so publishing
+    would count its seed twice and rewrite a decision the engine acted on.
+    Every condition of the write is checked against a document it must, or
+    must not, change.
+    """
+
+    LOG, CSV = ObjectId(), ObjectId()
+
+    def _keep(self, repo, coll, document, attempt=ATTEMPT):
+        coll.update_one.side_effect = _applying(document)
+        return repo.keep_late_result(
+            SIM_OID, attempt, log_id=self.LOG, csv_id=self.CSV,
+            partial_metrics={"latency": 1.5},
+            late={"collected_by": "health", "exit_code": 0, "note": "late"})
+
+    def _failed(self, **over):
+        # As the engine creates it: empty strings where no artifact is yet.
+        doc = {"_id": SIM_OID, "status": "Error", "attempt_id": ATTEMPT,
+               "system_message": "the simulation exceeded SIM_TIMEOUT_SEC",
+               "log_cooja_id": "", "csv_log_id": "", "network_metrics": {}}
+        doc.update(over)
+        return doc
+
+    def test_it_is_kept_on_this_attempts_failure(self, simulations):
+        repo, coll = simulations
+        document = self._failed()
+
+        assert self._keep(repo, coll, document) is True
+
+        assert document["status"] == "Error"
+        assert document["system_message"].startswith("the simulation exceeded")
+        assert document["log_cooja_id"] == self.LOG
+        assert document["csv_log_id"] == self.CSV
+        # Under partial_metrics, which the objective aggregation does not read.
+        assert document["partial_metrics"] == {"latency": 1.5}
+        assert document["partial"] is True
+        assert document["network_metrics"] == {}
+        late = document["late_result"]
+        assert late["attempt_id"] == ATTEMPT
+        assert late["collected_by"] == "health"
+        assert late["exit_code"] == 0
+        assert late["collected_at"].tzinfo is not None
+
+    def test_it_is_kept_on_an_abandoned_simulation(self, simulations):
+        """Abandoning revokes the attempt; the late result is still its own."""
+        repo, coll = simulations
+        document = self._failed(attempt_id=None)
+
+        assert self._keep(repo, coll, document) is True
+
+    @pytest.mark.parametrize("status", ["Done", "Waiting", "Running"])
+    def test_only_a_failed_simulation_takes_one(self, simulations, status):
+        """Done is a published result; Waiting and Running were re-queued
+        and belong to the attempt running them now."""
+        repo, coll = simulations
+        document = self._failed(status=status)
+
+        assert self._keep(repo, coll, document) is False
+        assert "late_result" not in document
+        assert document["log_cooja_id"] == ""
+
+    def test_not_onto_another_attempts_failure(self, simulations):
+        repo, coll = simulations
+        document = self._failed(attempt_id="attempt-B")
+
+        assert self._keep(repo, coll, document) is False
+        assert "late_result" not in document
+
+    def test_not_over_artifacts_already_attached(self, simulations):
+        repo, coll = simulations
+        attached = ObjectId()
+        document = self._failed(log_cooja_id=attached)
+
+        assert self._keep(repo, coll, document) is False
+        assert document["log_cooja_id"] == attached
+
+    def test_not_twice(self, simulations):
+        repo, coll = simulations
+        document = self._failed(log_cooja_id=None, late_result={"attempt_id": "x"})
+
+        assert self._keep(repo, coll, document) is False
+        assert document["late_result"] == {"attempt_id": "x"}
+
+    def test_a_repeat_does_not_inherit_it(self):
+        assert "late_result" in SimulationRepository._RETRY_DROPS
 
 
 class TestAPublishedResultIsFinal:

@@ -2,7 +2,7 @@ from copy import deepcopy
 from typing import Any, Optional
 
 from pylib.db.models import Simulation
-from api.domain.simulation import PlacementDto, SimulationDto
+from api.domain.simulation import LateResultDto, PlacementDto, SimulationDto
 from api.mappers.helpers import oid_to_str, str_to_oid, pop_id
 
 
@@ -28,6 +28,25 @@ def simulation_from_mongo(doc: dict) -> SimulationDto:
         "network_metrics": d.get("network_metrics", {}),
         "dodag": d.get("dodag"),
         "placement": _placement_from_mongo(d),
+        "late_result": _late_result_from_mongo(d.get("late_result")),
+    }
+
+
+def _late_result_from_mongo(late: Any) -> Optional[LateResultDto]:
+    """What is said about a result that came back after the simulation failed.
+
+    ``None`` for every other simulation. The record is the master-node's
+    (``SimulationRepository.keep_late_result``); only its fields are passed on.
+    """
+    if not isinstance(late, dict):
+        return None
+    exit_code = late.get("exit_code")
+    return {
+        "attempt_id": late.get("attempt_id") or None,
+        "collected_at": late.get("collected_at"),
+        "collected_by": str(late.get("collected_by") or ""),
+        "exit_code": int(exit_code) if isinstance(exit_code, int) else None,
+        "note": str(late.get("note") or ""),
     }
 
 

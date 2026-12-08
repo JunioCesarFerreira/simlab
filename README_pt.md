@@ -137,7 +137,7 @@ sequenceDiagram
 - **Processamento distribuído:** simulações paralelas em uma ou várias máquinas.
 - **Coordenação orientada a eventos:** Change Streams do MongoDB, com verificações periódicas para eventos perdidos.
 - **Automação:** execução de ponta a ponta, da evolução à coleta dos resultados.
-- **Evidência junto do resultado:** completude das réplicas, cópia do firmware por experimento e host/container de cada simulação.
+- **Evidência junto do resultado:** completude das réplicas, cópia do firmware de cada execução do experimento e host/container de cada simulação.
 - **Benchmarks sem Cooja:** DTLZ2, ZDT1 e SCH1, avaliados pelo mo-engine (pelo master-node num batch).
 - **Medição da infraestrutura:** benchmark pela Lei Universal de Escalabilidade e telemetria de CPU/memória por experimento.
 
@@ -172,6 +172,7 @@ sequenceDiagram
 | [Métricas do firmware](docs/markdown/FIRMWARE_METRICS.md) | Como cada métrica de rede é obtida e o que ela sustenta | Referência |
 | [Rastreabilidade de firmware](docs/markdown/FIRMWARE_TRACEABILITY.md) | A cópia do firmware por experimento | Referência |
 | [Métricas de execução](docs/markdown/RUNTIME_METRICS.md) | Telemetria de CPU/memória por experimento | Referência |
+| [Ciclo de status](docs/markdown/STATUS_LIFECYCLE.md) | Os status de experimentos, gerações e simulações: quem muda cada um e o que um cliente pode mudar | Referência |
 | [Modo sintético](docs/markdown/SYNTHETIC_MODE.md) | Benchmarks e indicadores de convergência | Referência |
 | [Estudo de seeds](docs/markdown/SEED_STUDY.md) | Quantas seeds uma instância exige para relatar um valor e para ordenar soluções | Referência |
 | [Armazenamento no GridFS](docs/markdown/GRIDFS_STORAGE.md) | Compressão e as medições que a motivaram | Referência e análise datada |
@@ -495,7 +496,11 @@ Alteram resultados em relação a versões anteriores e estão listadas no
 - **Registros duplicados são detectados por endereço, não por máquina.** Um
   container registrado duas vezes com o mesmo endereço é recusado; a mesma
   máquina alcançada por um alias de DNS, um túnel ou outra porta publicada não
-  é reconhecida como a mesma.
+  é reconhecida como a mesma. Se dois registros chegarem ao mesmo container,
+  cada diretório de execução continua registrando a tentativa que o lançou, e
+  um resultado só é coletado para essa tentativa: a outra simulação é marcada
+  como falha e seu worker fica retido, em vez de receber um resultado que não
+  é dela.
 - **Cancelar um experimento só tem efeito na próxima fronteira de geração.**
   Simulações já enfileiradas ainda rodam.
 

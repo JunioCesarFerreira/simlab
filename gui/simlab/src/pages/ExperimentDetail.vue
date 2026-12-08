@@ -117,6 +117,9 @@
 
       <!-- Timeline row -->
       <div v-if="store.experiment.start_time" class="timeline-bar">
+        <span v-if="store.experiment.runs?.length" class="run-label">
+          Run {{ store.experiment.runs.length + 1 }}
+        </span>
         <span>Start: {{ formatDate(store.experiment.start_time) }}</span>
         <template v-if="store.experiment.end_time">
           <span class="sep">→</span>
@@ -423,6 +426,15 @@
         :started="!!store.experiment.start_time"
       />
 
+      <!-- Earlier runs, archived each time the experiment was run again: what
+           belonged to each one (window, outcome, firmware, telemetry) stays
+           its own instead of being overwritten by the next. -->
+      <ExperimentRunsSection
+        v-if="store.experiment.runs?.length"
+        :experiment-id="props.id"
+        :runs="store.experiment.runs"
+      />
+
       <!-- Which container on which host carried how much of this run. Derived
            from the placement each simulation recorded when it was reserved, so
            it still answers after a worker is renamed or removed. -->
@@ -455,6 +467,7 @@ import ParetoParallelChart from "../components/charts/ParetoParallelChart.vue";
 import IndividualDetailPanel from "../components/detail/IndividualDetailPanel.vue";
 import RuntimeMetricsSection from "../components/detail/RuntimeMetricsSection.vue";
 import FirmwareSnapshotSection from "../components/detail/FirmwareSnapshotSection.vue";
+import ExperimentRunsSection from "../components/detail/ExperimentRunsSection.vue";
 import PlacementSection from "../components/detail/PlacementSection.vue";
 import ProblemVizModal from "../components/detail/ProblemVizModal.vue";
 import { downloadAnalysisZip, downloadTopologiesZip } from "../api/files";
@@ -1186,6 +1199,11 @@ onBeforeUnmount(() => {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
+}
+
+.run-label {
+  font-weight: 600;
+  color: var(--color-text);
 }
 
 .sep {

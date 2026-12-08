@@ -93,8 +93,13 @@ export const PROBLEM_CAPABILITIES: Record<string, ProblemCapabilities> = {
 
   problem3: {
     crossoverMethods: [],
-    fixedCrossoverLabel: 'uniform mask + k-coverage and connectivity repair (fixed by construction)',
-    fixedMutationLabel: 'bit-flip mask + bit-flip MAC, with k-coverage and connectivity repair',
+    // The repair order is the adapter's (_repair in p3_target_coverage.py):
+    // k-coverage, then connectivity to the sink, then the minimum degree g
+    // (a no-op for g ≤ 1). Each only switches candidates on.
+    fixedCrossoverLabel:
+      'uniform mask + k-coverage, connectivity and minimum-degree (g) repair (fixed by construction)',
+    fixedMutationLabel:
+      'bit-flip mask + bit-flip MAC, with k-coverage, connectivity and minimum-degree (g) repair',
     supportsCoverageRepair: false,
     extraParams: [],
   },

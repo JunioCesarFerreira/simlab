@@ -107,6 +107,15 @@
                 {{ sim.system_message }}
               </div>
 
+              <!--
+                The run finished after the simulation had been failed: its log
+                and CSV below are that run's, and its metrics are not used.
+              -->
+              <div v-if="sim.late_result" class="sim-late" :title="lateTitle(sim)">
+                <span class="sim-late-label">late result</span>
+                {{ lateLabel(sim) }}
+              </div>
+
               <!-- Raw metrics (network_metrics) -->
               <div v-if="Object.keys(sim.network_metrics).length > 0" class="metrics-wrap">
                 <div class="metrics-label">Raw metrics (network_metrics)</div>
@@ -284,6 +293,27 @@ function placementTitle(sim: SimulationDto): string {
     lines.push(`placed: ${formatDate(placement.assigned_at)}`);
   }
   return lines.join("\n");
+}
+
+/** One line for a result that came back after the simulation was failed. */
+function lateLabel(sim: SimulationDto): string {
+  const late = sim.late_result;
+  if (!late) return "";
+  const ended =
+    late.exit_code === null || late.exit_code === undefined
+      ? "ended without an exit code"
+      : `exited ${late.exit_code}`;
+  const when = late.collected_at ? `, collected ${formatDate(late.collected_at)}` : "";
+  return `the run ${ended}${when}; its files are kept and its metrics are not used`;
+}
+
+function lateTitle(sim: SimulationDto): string {
+  const late = sim.late_result;
+  if (!late) return "";
+  const lines = [late.note || ""];
+  if (late.attempt_id) lines.push(`attempt: ${late.attempt_id}`);
+  if (late.collected_by) lines.push(`collected by: ${late.collected_by}`);
+  return lines.filter(Boolean).join("\n");
 }
 
 function hasFiles(sim: SimulationDto): boolean {
@@ -671,6 +701,20 @@ onBeforeUnmount(() => {
   color: var(--status-error);
   font-style: italic;
   border-bottom: 1px solid var(--color-border);
+}
+
+.sim-late {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sim-late-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.66rem;
+  margin-right: 0.4rem;
 }
 
 /* Metrics */

@@ -6,7 +6,7 @@ analysis files) while leaving shared artifacts — source-code repositories —
 untouched.  A live MongoDB / GridFS is out of scope here, so we exercise the
 pure helpers and invariants that guarantee that contract.
 """
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from bson import ObjectId
 
@@ -149,3 +149,183 @@ class TestStatusFrom:
         query, change = collection.update_one.call_args.args
         assert query == {"_id": exp_id, "status": {"$in": ["Done", "Error"]}}
         assert change == {"$set": {"status": "Waiting"}}
+
+
+# ── Running an experiment again ─────────────────────────────────────────────
+
+def _repo_and_collection(matched: int = 1, modified: int = 1):
+    connection = MagicMock()
+    collection = connection.connect.return_value.__enter__.return_value.__getitem__.return_value
+    collection.update_one.return_value.matched_count = matched
+    collection.update_one.return_value.modified_count = modified
+    return ExperimentRepository(connection), collection
+
+
+class TestRunAgainArchivesTheRun:
+    """What belongs to one execution is archived, not overwritten nor kept.
+
+    Running an experiment again continues it from its last generation, so one
+    record spans several executions. ``start_time`` used to be rewritten, and
+    the first run's firmware snapshot and runtime metrics were kept and read
+    as the new run's. The write that moves the status archives the run in
+    ``runs`` and clears its fields, so the capture and the collection — both
+    act on a missing block — record the next execution's own.
+    """
+
+    def test_the_move_is_conditioned_on_the_current_status(self):
+        repo, collection = _repo_and_collection()
+        exp_id = ObjectId()
+
+        assert repo.run_again(str(exp_id), ("Done", "Error", "Cancelled")) is True
+
+        query = collection.update_one.call_args.args[0]
+        assert query == {"_id": exp_id,
+                         "status": {"$in": ["Done", "Error", "Cancelled"]}}
+
+    def test_nothing_matched_is_a_refusal(self):
+        repo, _ = _repo_and_collection(matched=0)
+
+        assert repo.run_again(str(ObjectId()), ("Done",)) is False
+
+    def test_one_write_archives_moves_and_clears(self):
+        repo, collection = _repo_and_collection()
+
+        repo.run_again(str(ObjectId()), ("Done",))
+
+        archive, clear = collection.update_one.call_args.args[1]
+        archived = archive["$set"]["runs"]["$concatArrays"][1][0]
+        for field in ("status", "system_message", "start_time", "end_time",
+                      "resumed_at", "firmware_snapshot", "runtime_metrics"):
+            assert archived[field] == f"${field}"
+        assert archived["archived_at"] == "$$NOW"
+        assert "number" in archived
+        # The status moves in the stage that reads the old one.
+        assert archive["$set"]["status"] == "Waiting"
+        assert set(clear["$unset"]) == {
+            "system_message", "start_time", "end_time", "resumed_at",
+            "firmware_snapshot", "runtime_metrics"}
+
+    def test_the_model_describes_what_is_archived(self):
+        # The model is what a reader of the document goes by: a field added to
+        # RUN_FIELDS (provenance is planned to be one) must appear there too.
+        from pylib.db.models.experiment import Experiment, ExperimentRun
+
+        assert set(ExperimentRun.__annotations__) == (
+            set(ExperimentRepository.RUN_FIELDS) | {"number", "archived_at"})
+        assert "runs" in Experiment.__annotations__
+
+
+class TestTheCollectionClaimsItsWindow:
+    def test_the_current_execution_is_claimed_only_for_its_own_window(self):
+        repo, collection = _repo_and_collection()
+        exp_id, start, end = ObjectId(), object(), object()
+
+        claim = repo.claim_runtime_metrics_collection(str(exp_id), start, end)
+
+        assert claim
+        query, change = collection.update_one.call_args_list[0].args
+        assert query == {"_id": exp_id, "runtime_metrics": {"$exists": False},
+                         "start_time": start, "end_time": end}
+        assert change["$set"]["runtime_metrics"]["claim_id"] == claim
+
+    def test_a_window_already_archived_is_claimed_in_runs(self):
+        """Run again between the finish and the delayed collection: the
+        window is the archived run's, and so is the telemetry."""
+        repo, collection = _repo_and_collection()
+        first, second = MagicMock(modified_count=0), MagicMock(modified_count=1)
+        collection.update_one.side_effect = [first, second]
+        exp_id, start, end = ObjectId(), object(), object()
+
+        claim = repo.claim_runtime_metrics_collection(str(exp_id), start, end)
+
+        assert claim
+        query, change = collection.update_one.call_args_list[1].args
+        assert query == {"_id": exp_id, "runs": {"$elemMatch": {
+            "start_time": start, "end_time": end,
+            "runtime_metrics": {"$exists": False}}}}
+        assert change["$set"]["runs.$.runtime_metrics"]["claim_id"] == claim
+
+    def test_a_retry_claims_the_current_runs_retryable_block_by_window(self):
+        repo, collection = _repo_and_collection()
+        exp_id, start, end = ObjectId(), object(), object()
+
+        assert repo.claim_runtime_metrics_collection(str(exp_id), start, end, retry=True)
+
+        query = collection.update_one.call_args_list[0].args[0]
+        assert query == {"_id": exp_id,
+                         "runtime_metrics.status": {"$in": ["unavailable", "failed"]},
+                         "start_time": start, "end_time": end}
+
+    def test_a_retry_never_reaches_an_archived_run(self):
+        repo, collection = _repo_and_collection(modified=0)
+
+        assert repo.claim_runtime_metrics_collection(
+            str(ObjectId()), object(), object(), retry=True) is None
+        assert collection.update_one.call_count == 1
+
+    def test_no_window_anywhere_is_no_claim(self):
+        repo, collection = _repo_and_collection(modified=0)
+
+        assert repo.claim_runtime_metrics_collection(
+            str(ObjectId()), object(), object()) is None
+
+
+class TestAWriteFollowsItsClaim:
+    def test_onto_the_current_execution_while_the_claim_is_there(self):
+        repo, collection = _repo_and_collection()
+        exp_id = ObjectId()
+
+        assert repo.set_runtime_metrics(
+            str(exp_id), {"status": "completed"}, claim_id="c1") is True
+
+        query, change = collection.update_one.call_args.args
+        assert query == {"_id": exp_id, "runtime_metrics.claim_id": "c1"}
+        assert change == {"$set": {"runtime_metrics": {
+            "status": "completed", "claim_id": "c1"}}}
+        assert collection.update_one.call_count == 1
+
+    def test_onto_the_archived_run_that_carries_it_otherwise(self):
+        repo, collection = _repo_and_collection()
+        collection.update_one.side_effect = [
+            MagicMock(matched_count=0), MagicMock(matched_count=1)]
+        exp_id = ObjectId()
+
+        assert repo.set_firmware_snapshot(
+            str(exp_id), {"status": "captured"}, claim_id="c1") is True
+
+        query, change = collection.update_one.call_args_list[1].args
+        assert query == {"_id": exp_id, "runs.firmware_snapshot.claim_id": "c1"}
+        assert change == {"$set": {"runs.$.firmware_snapshot": {
+            "status": "captured", "claim_id": "c1"}}}
+
+    def test_nowhere_when_the_experiment_is_gone(self):
+        repo, collection = _repo_and_collection(matched=0)
+
+        assert repo.set_runtime_metrics(
+            str(ObjectId()), {"status": "failed"}, claim_id="c1") is False
+
+
+class TestArchivedRunsDieWithTheExperiment:
+    def test_their_firmware_and_telemetry_are_deleted(self):
+        current_fw, old_fw, current_rm, old_rm = (ObjectId() for _ in range(4))
+        connection = MagicMock()
+        db = connection.connect.return_value.__enter__.return_value
+        collections: dict[str, MagicMock] = {}
+        db.__getitem__.side_effect = lambda name: collections.setdefault(name, MagicMock())
+        collections["individuals"] = MagicMock(find=MagicMock(return_value=[]))
+        collections["simulations"] = MagicMock(find=MagicMock(return_value=[]))
+        collections["experiments"] = MagicMock(find_one=MagicMock(return_value={
+            "runtime_metrics": {"artifact": {"file_id": current_rm}},
+            "firmware_snapshot": {"repositories": [{"files": [{"file_id": current_fw}]}]},
+            "runs": [{
+                "runtime_metrics": {"artifact": {"file_id": old_rm}},
+                "firmware_snapshot": {"repositories": [{"files": [{"file_id": old_fw}]}]},
+            }],
+        }))
+        deleted: list = []
+        fs = MagicMock(delete=deleted.append)
+
+        with patch("pylib.db.repositories.experiment.gridfs.GridFS", return_value=fs):
+            ExperimentRepository(connection).delete(str(ObjectId()))
+
+        assert set(deleted) == {current_fw, old_fw, current_rm, old_rm}

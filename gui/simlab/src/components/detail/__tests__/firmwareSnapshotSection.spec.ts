@@ -111,6 +111,7 @@ interface SectionProps {
   experimentId: string;
   snapshot?: FirmwareSnapshotDto | null;
   started?: boolean;
+  run?: number;
 }
 
 function mount(props: SectionProps): HostNode {
@@ -226,5 +227,19 @@ describe("FirmwareSnapshotSection", () => {
     const pending = textOf(mount({ experimentId: "exp-2", snapshot: null, started: false }));
     expect(pending).toContain("Pending");
     expect(pending).toContain("copied when the experiment starts");
+  });
+});
+
+describe("FirmwareSnapshotSection for an earlier run", () => {
+  it("reads and downloads that run's snapshot", async () => {
+    const root = mount({ experimentId: "exp-1", snapshot, started: true, run: 1 });
+
+    click(buttonWithText(root, "Download ZIP"));
+    click(buttonWithText(root, "node.c"));
+    await nextTick();
+    await (viewerProps.current!.load as (id: string) => Promise<string>)("f1");
+
+    expect(api.downloadFirmwareZip).toHaveBeenCalledWith("exp-1", 1);
+    expect(api.getFirmwareFileContent).toHaveBeenCalledWith("exp-1", "f1", 1);
   });
 });

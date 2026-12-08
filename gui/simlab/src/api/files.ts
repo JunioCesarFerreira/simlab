@@ -81,8 +81,11 @@ export async function downloadTopologiesZip(experimentId: ID): Promise<void> {
   triggerDownload(blob, `${experimentId}_topologies.zip`);
 }
 
-export async function downloadFirmwareZip(experimentId: ID): Promise<void> {
-  const url = `${baseUrl}/files/experiments/${experimentId}/firmware/zip`;
+/** The firmware of the current run, or of the earlier run numbered `run`. */
+export async function downloadFirmwareZip(experimentId: ID, run?: number): Promise<void> {
+  const query = run !== undefined ? `?run=${run}` : "";
+  const url = `${baseUrl}/files/experiments/${experimentId}/firmware/zip${query}`;
   const blob = await fetchBlob(url);
-  triggerDownload(blob, `${experimentId}_firmware.zip`);
+  const name = run !== undefined ? `${experimentId}_run${run}_firmware.zip` : `${experimentId}_firmware.zip`;
+  triggerDownload(blob, name);
 }

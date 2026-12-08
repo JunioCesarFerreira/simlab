@@ -7,6 +7,7 @@ from api.domain.experiment import (
     ExperimentDto,
     ExperimentFullDto,
     ExperimentInfoDto,
+    ExperimentRunDto,
     FirmwareFileDto,
     FirmwareRepositorySnapshotDto,
     FirmwareSnapshotDto,
@@ -137,6 +138,22 @@ def experiment_from_mongo(doc: dict) -> ExperimentDto:
         "analysis_files": _analysis_files_to_str(d.get("analysis_files", {})),
         "runtime_metrics": _runtime_metrics_from_mongo(d.get("runtime_metrics")),
         "firmware_snapshot": firmware_snapshot_from_mongo(d.get("firmware_snapshot")),
+        "runs": [_run_from_mongo(r) for r in (d.get("runs") or []) if isinstance(r, dict)],
+    }
+
+
+def _run_from_mongo(run: dict) -> ExperimentRunDto:
+    """One archived execution, with its blocks exposed as the current ones are."""
+    return {
+        "number": int(run.get("number") or 0),
+        "status": run.get("status", ""),
+        "system_message": run.get("system_message", ""),
+        "start_time": run.get("start_time"),
+        "end_time": run.get("end_time"),
+        "resumed_at": run.get("resumed_at"),
+        "archived_at": run.get("archived_at"),
+        "runtime_metrics": _runtime_metrics_from_mongo(run.get("runtime_metrics")),
+        "firmware_snapshot": firmware_snapshot_from_mongo(run.get("firmware_snapshot")),
     }
 
 

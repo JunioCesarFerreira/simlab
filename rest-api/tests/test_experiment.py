@@ -83,6 +83,15 @@ class TestCreateExperiment:
         resp = client.post(f"{BASE}/", json=_VALID_PAYLOAD)
         assert resp.status_code == 500
 
+    @pytest.mark.parametrize("status", ["Running", "Done", "Error", "Cancelled", ""])
+    def test_a_new_experiment_is_waiting(self, client, mock_factory, status):
+        """The engine starts what is Waiting; created in any other status the
+        document records a run that never happened."""
+        resp = client.post(f"{BASE}/", json={**_VALID_PAYLOAD, "status": status})
+
+        assert resp.status_code == 422
+        mock_factory.experiment_repo.insert.assert_not_called()
+
     @staticmethod
     def _with_aggregators(objective_aggregator=None, default=None):
         objective = {"metric_name": "latency", "goal": "min"}
@@ -294,19 +303,27 @@ class TestUpdateExperimentStatus:
         args = mock_factory.experiment_repo.update_status_from.call_args.args
         assert args[1] == "Cancelled" and set(args[2]) == {"Waiting", "Running"}
 
-    def test_a_finished_one_can_wait_again(self, client, mock_factory):
-        mock_factory.experiment_repo.update_status_from.return_value = True
+    def test_a_finished_one_is_run_again(self, client, mock_factory):
+        """Back to Waiting archives the run that finished, in the same write."""
+        mock_factory.experiment_repo.run_again.return_value = True
         assert self.patch(client, "Waiting").status_code == 200
-        args = mock_factory.experiment_repo.update_status_from.call_args.args
-        assert set(args[2]) == {"Done", "Error", "Cancelled"}
+        args = mock_factory.experiment_repo.run_again.call_args.args
+        assert args[0] == EXP_ID
+        assert set(args[1]) == {"Done", "Error", "Cancelled"}
+        mock_factory.experiment_repo.update_status_from.assert_not_called()
 
     def test_a_running_one_cannot_go_back_to_waiting(self, client, mock_factory):
         # The engine would start it a second time.
-        mock_factory.experiment_repo.update_status_from.return_value = False
+        mock_factory.experiment_repo.run_again.return_value = False
         mock_factory.experiment_repo.get.return_value = {"status": "Running"}
         resp = self.patch(client, "Waiting")
         assert resp.status_code == 409
         assert "Running" in resp.json()["detail"]
+
+    def test_a_cancellation_archives_nothing(self, client, mock_factory):
+        mock_factory.experiment_repo.update_status_from.return_value = True
+        assert self.patch(client, "Cancelled").status_code == 200
+        mock_factory.experiment_repo.run_again.assert_not_called()
 
     def test_asking_for_the_status_it_has_is_not_an_error(self, client, mock_factory):
         mock_factory.experiment_repo.update_status_from.return_value = False
@@ -326,6 +343,11 @@ class TestUpdateExperimentStatus:
 
     def test_invalid_status_returns_422(self, client, mock_factory):
         assert self.patch(client, "Bogus").status_code == 422
+        mock_factory.experiment_repo.update_status_from.assert_not_called()
+
+    def test_an_invalid_id_is_400_before_anything_else(self, client, mock_factory):
+        resp = client.patch(f"{BASE}/not-an-id/status", params={"new_status": "Running"})
+        assert resp.status_code == 400
         mock_factory.experiment_repo.update_status_from.assert_not_called()
 
     def test_repo_error_returns_500(self, client, mock_factory):
@@ -1034,6 +1056,45 @@ class TestGetExperimentFirmware:
         mock_factory.experiment_repo.get_firmware_snapshot.side_effect = RuntimeError("db")
         resp = client.get(f"{BASE}/{EXP_ID}/firmware")
         assert resp.status_code == 500
+
+
+class TestAnEarlierRunsFirmware:
+    """``?run=N`` reads the snapshot of the run with that number."""
+
+    def test_the_run_is_passed_to_the_repository(self, client, mock_factory):
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = \
+            sample_firmware_snapshot()
+
+        assert client.get(f"{BASE}/{EXP_ID}/firmware", params={"run": 1}).status_code == 200
+
+        assert mock_factory.experiment_repo.get_firmware_snapshot.call_args.kwargs == {"run": 1}
+
+    def test_left_out_it_is_the_current_one(self, client, mock_factory):
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = \
+            sample_firmware_snapshot()
+
+        client.get(f"{BASE}/{EXP_ID}/firmware")
+
+        assert mock_factory.experiment_repo.get_firmware_snapshot.call_args.kwargs == {"run": None}
+
+    def test_a_run_that_does_not_exist_is_404(self, client, mock_factory):
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = None
+
+        assert client.get(f"{BASE}/{EXP_ID}/firmware", params={"run": 9}).status_code == 404
+
+    def test_run_zero_is_refused(self, client, mock_factory):
+        assert client.get(f"{BASE}/{EXP_ID}/firmware", params={"run": 0}).status_code == 422
+
+    def test_a_file_is_read_from_the_runs_snapshot(self, client, mock_factory):
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = \
+            sample_firmware_snapshot()
+        mock_factory.fs_handler.read_file_content.return_value = b"int main(void) {}"
+
+        resp = client.get(f"{BASE}/{EXP_ID}/firmware/files/{FW_FILE_ID}/content",
+                          params={"run": 1})
+
+        assert resp.status_code == 200
+        assert mock_factory.experiment_repo.get_firmware_snapshot.call_args.kwargs == {"run": 1}
 
 
 # ── GET /{experiment_id}/firmware/files/{file_id}/content ─────────────────────

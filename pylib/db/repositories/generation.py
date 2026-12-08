@@ -126,19 +126,26 @@ def latest_per_seed(simulations: Iterable[dict]) -> list[dict]:
     and using both would weigh that seed twice while the completeness record,
     which counts seeds, still said two of two. The later result wins: it is
     the one the repetition was for.
+
+    Keyed by ``int(seed)``, the unit ``_completeness_of`` and
+    ``all_planned_replicas_done`` count in, so ``2``, ``2.0`` and ``"2"`` are
+    one seed here as they are there. Documents without a seed (legacy) have
+    nothing to deduplicate by and are kept apart, every one of them, so
+    nothing is silently dropped — and so no key built for them can collide
+    with a real seed's, as ``id(document)`` could.
     """
-    latest: dict[tuple, dict] = {}
+    latest: dict[tuple[str, int], dict] = {}
+    unseeded: list[dict] = []
     for sim in simulations:
-        key = (sim.get("individual_id", ""), sim.get("random_seed"))
-        if key[1] is None:
-            # No seed to deduplicate by — legacy documents. Kept, under a
-            # key of their own, so nothing is silently dropped.
-            latest[(key[0], id(sim))] = sim
+        seed = sim.get("random_seed")
+        if seed is None:
+            unseeded.append(sim)
             continue
+        key = (str(sim.get("individual_id", "")), int(seed))
         kept = latest.get(key)
         if kept is None or _ended_after(sim, kept):
             latest[key] = sim
-    return list(latest.values())
+    return [*latest.values(), *unseeded]
 
 
 def _reason_for(
@@ -602,7 +609,9 @@ class GenerationRepository:
                  "random_seed": 1, "end_time": 1}
             ))
 
-        # Accumulate per individual
+        # One result per seed, by the rule ``latest_per_seed`` states: the
+        # seed study reads its runs through the same function, so the two
+        # cannot drift apart.
         accumulated: dict[str, dict[str, list[float]]] = {}
         for sim in latest_per_seed(sims):
             ind_id = sim.get("individual_id", "")

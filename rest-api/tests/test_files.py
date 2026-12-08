@@ -240,3 +240,18 @@ class TestDownloadFirmwareZip:
         }
         resp = client.get(f"{BASE}/experiments/{EXP_ID}/firmware/zip")
         assert resp.status_code == 500
+
+
+
+class TestAnEarlierRunsFirmwareZip:
+    def test_the_archive_is_named_after_the_run(self, client, mock_factory):
+        mock_factory.experiment_repo.get_firmware_snapshot.return_value = \
+            sample_firmware_snapshot()
+        mock_factory.fs_handler.download_file.side_effect = (
+            lambda file_id, path: open(path, "wb").write(b"x"))
+
+        resp = client.get(f"{BASE}/experiments/{EXP_ID}/firmware/zip", params={"run": 1})
+
+        assert resp.status_code == 200
+        assert f"{EXP_ID}_run1_firmware.zip" in resp.headers["content-disposition"]
+        assert mock_factory.experiment_repo.get_firmware_snapshot.call_args.kwargs == {"run": 1}

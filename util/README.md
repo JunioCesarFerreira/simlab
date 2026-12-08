@@ -257,6 +257,14 @@ not be written), the worker is **held** out of the pool until something resolves
 it. Nothing comes back for the bytes automatically. This is the other half of
 that contract.
 
+A worker held for `termination_unknown` — most often a run that exceeded
+`SIM_TIMEOUT_SEC` while its host was silent — usually needs none of this. When
+its run finishes and the run directory names the held attempt, the master-node's
+health cycle collects the testlog as that simulation's late result (kept on the
+`Error` simulation, never published) and clears the hold. What is left for this
+tool is a directory that names no attempt (a run launched before `run.attempt`
+existed) or another attempt.
+
 ```bash
 python util/recover_result.py list
 python util/recover_result.py show <simulation_id>
@@ -313,6 +321,16 @@ Three things to know before using it:
   under `COOJA.testlog` and `fetch --original` will try it — but any run that
   has since used the worker has deleted it. The worker being held is what makes
   that unlikely rather than impossible.
+- **It reads the original only from a directory that names its attempt.**
+  `COOJA.testlog` is a fixed name, and `run.attempt` says whose run the
+  directory holds:
+  - another attempt's name means a later run used the worker, and the tool
+    refuses rather than record that run's testlog as this simulation's;
+  - no name at all means a run from before the tag, and the tool says it
+    cannot confirm, then goes on.
+
+  The preserved copy needs no such check. It is named after its attempt, and
+  the master-node makes it only while the directory is that attempt's.
 - **The health cycle will not release the worker before a decision.** A
   `collection_pending` hold is kept until the simulation records
   `recovered_result` or `unfetched_result.discarded`, or is deleted; the

@@ -32,6 +32,21 @@ class PlacementDto(TypedDict, total=False):
     remote_pid: Optional[int]
 
 
+class LateResultDto(TypedDict, total=False):
+    """A result that came back after the simulation had been failed.
+
+    Its testlog and CSV are the simulation's ``log_cooja_id`` and
+    ``csv_log_id``; its metrics are not used. The status stays ``Error``.
+    """
+    attempt_id: Optional[str]
+    collected_at: Optional[datetime]
+    #: ``runner`` (its follower) or ``health`` (a held worker).
+    collected_by: str
+    #: What ``run.exit`` said; ``None`` when the run recorded none.
+    exit_code: Optional[int]
+    note: str
+
+
 class SimulationDto(TypedDict):
     id: str
     experiment_id: str
@@ -56,3 +71,6 @@ class SimulationDto(TypedDict):
     #: Where it ran. Absent on a simulation that was never placed, and on
     #: those recorded before the master-node started writing it down.
     placement: NotRequired[Optional[PlacementDto]]
+    #: Present only when the run's result came back after the simulation was
+    #: failed: kept, never published.
+    late_result: NotRequired[Optional[LateResultDto]]

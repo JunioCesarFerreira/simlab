@@ -92,6 +92,15 @@ kept in `option_keys`, so the resolution stays auditable.
   what its later simulations run **without** changing its snapshot, which
   captures the state at start time. Do not edit a repository that a running
   experiment uses.
+- **Run again.** An experiment put back to `Waiting` through the API (from
+  `Done`, `Error` or `Cancelled`) continues from its last generation, and each
+  run gets its own snapshot. The move archives the run that finished in
+  `runs`, snapshot included, and clears the block, so the claim — which acts
+  on a missing block — succeeds again when the next run starts. If the
+  repositories changed in between, the two snapshots say so. A capture still
+  copying when the experiment is run again completes into the archived run:
+  the claim carries an id (`claim_id`), and the capture is written where it
+  is. The delete cascade removes the copies of every run.
 
 ## API
 
@@ -103,6 +112,10 @@ kept in `option_keys`, so the resolution stays auditable.
 | `GET /files/experiments/{id}/firmware/zip` | Every captured file as `{repository}/{file}`, plus a `MANIFEST.json` with ids and digests. |
 | `GET /files/{file_id}/as/{ext}` | Generic download of a single copy. |
 
+The first three firmware routes take `?run=K` to read an archived run's snapshot
+instead of the current one; `404` for a run that does not exist. Each archived
+run's snapshot is also in `runs[].firmware_snapshot` of `GET /experiments/{id}`.
+
 ## GUI
 
 The experiment page shows a **Firmware** card below the *Generations* list: capture
@@ -110,3 +123,7 @@ status, file count and total size, one collapsible section per repository (with
 the option keys it served and a link to the original repository), and per file
 the size, the short `sha256` and buttons to view the source (syntax-highlighted)
 or download it. A *Download ZIP* button fetches the whole snapshot.
+
+An experiment that was run again also shows an **Earlier runs** card: one
+entry per archived run, with its window, its outcome, and its own Firmware and
+Runtime Metrics cards (read-only: no manual collection).

@@ -75,6 +75,9 @@ def wired(entry, monkeypatch, tmp_path):
         mongo.simulation_repo.mark_done.return_value = True
         mongo.simulation_repo.mark_error.return_value = True
         mongo.simulation_repo.requeue.return_value = True
+        # Refused unless a test says otherwise: a refused publication is a
+        # takeover, and a taken-over simulation takes no late result.
+        mongo.simulation_repo.keep_late_result.return_value = False
         mongo.resource_repo.mark_busy.return_value = mark_busy
         mongo.resource_repo.is_held_by.return_value = held
         mongo.resource_repo.release.return_value = {
@@ -85,6 +88,11 @@ def wired(entry, monkeypatch, tmp_path):
         detached.wait.return_value = outcome or RunOutcome(
             completed=True, exit_code=0)
         detached.terminate.return_value = False
+        # A MagicMock answers anything, and a truthy mock here would read as
+        # "the run directory belongs to another attempt". The quiet answer is
+        # the real object's for a directory that is this attempt's.
+        detached.attempt_id = ATTEMPT
+        detached.is_foreign.return_value = False
         monkeypatch.setattr(entry, "DetachedRun", lambda *a, **k: detached)
 
         transport = MagicMock()

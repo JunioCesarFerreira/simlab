@@ -1,3 +1,4 @@
+import pytest
 from bson import ObjectId
 
 from tests.conftest import EXP_ID, GEN_ID, sample_generation, sample_individual
@@ -84,33 +85,33 @@ class TestGetGeneration:
         assert resp.status_code == 500
 
 
-# ── PATCH /{generation_id}/status ─────────────────────────────────────────────
-class TestUpdateGenerationStatus:
-    def test_success(self, client, mock_factory):
-        mock_factory.generation_repo.update.return_value = True
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Done"})
-        assert resp.status_code == 200
-        assert resp.json() is True
+# ── PATCH /{generation_id}/status (removed) ───────────────────────────────────
+class TestThereIsNoGenerationStatusRoute:
+    """A client cannot write a generation's status: the route does not exist.
 
-    def test_not_modified(self, client, mock_factory):
-        mock_factory.generation_repo.update.return_value = False
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Done"})
-        assert resp.status_code == 200
-        assert resp.json() is False
+    The status is decided from the generation's simulations. Set to Done, the
+    engine would evolve from whatever results existed; Cancelled is no
+    terminal state for the engine, which would then wait for ever. No client
+    of the API used the route, so it was removed rather than kept to refuse.
+    """
 
-    def test_repo_error_returns_500(self, client, mock_factory):
-        mock_factory.generation_repo.update.side_effect = RuntimeError("db error")
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Done"})
-        assert resp.status_code == 500
+    @pytest.mark.parametrize(
+        "status", ["Waiting", "Running", "Done", "Error", "Cancelled"])
+    def test_patching_a_status_finds_no_route(self, client, mock_factory, status):
+        resp = client.patch(
+            f"{BASE}/{GEN_ID}/status", params={"new_status": status})
+
+        assert resp.status_code in (404, 405)
+        mock_factory.generation_repo.update.assert_not_called()
+
+    def test_no_route_of_this_router_writes(self):
+        from api.endpoints.generation import router
+
+        methods = {m for route in router.routes for m in route.methods}
+        assert methods <= {"GET", "HEAD"}
 
 
 # ── R19: the evidence travels with the objectives ──────────────────────────
-
-    def test_an_unknown_status_is_refused(self, client, mock_factory):
-        resp = client.patch(f"{BASE}/{GEN_ID}/status", params={"new_status": "Finished"})
-        assert resp.status_code == 422
-        mock_factory.generation_repo.update.assert_not_called()
-
 
 class TestCompletenessIsPublished:
     """An objective vector alone cannot be read.

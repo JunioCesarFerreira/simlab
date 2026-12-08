@@ -88,6 +88,11 @@ class RuntimeMetrics(TypedDict, total=False):
     status: str  # "collecting" | "completed" | "no_data" | "unavailable" | "failed"
     started_at: datetime
     finished_at: datetime
+    claimed_at: datetime
+    #: The claim the block was written under. Every write of the collection
+    #: follows it (``ExperimentRepository._write_claimed``), onto the current
+    #: run or the archived one. Not returned by the API.
+    claim_id: str
     collection_finished_at: datetime
     collection: dict[str, Any]   # source, prometheus_url, query_step, ...
     artifact: RuntimeMetricsArtifact
@@ -123,11 +128,33 @@ class FirmwareSnapshot(TypedDict, total=False):
     ownership of the experiment, so the delete cascade removes them with it.
     """
     status: str  # "capturing" | "captured" | "partial" | "skipped" | "failed"
+    claimed_at: datetime  # only while capturing
+    #: The claim the block was written under; the capture's write follows it,
+    #: like the runtime metrics'. Not returned by the API.
+    claim_id: str
     captured_at: datetime
     schema_version: int
     repositories: list[FirmwareRepositorySnapshot]
     reason: str  # only on skipped
     error: str   # only on failed
+
+
+class ExperimentRun(TypedDict, total=False):
+    """An earlier run of the experiment, archived when it was run again.
+
+    ``ExperimentRepository.run_again`` moves these fields (its ``RUN_FIELDS``)
+    off the experiment in the same write that puts it back to ``Waiting``.
+    Runs are numbered from 1; the current one is ``len(runs) + 1``.
+    """
+    number: int
+    archived_at: datetime
+    status: str
+    system_message: str
+    start_time: datetime
+    end_time: datetime
+    resumed_at: datetime
+    firmware_snapshot: FirmwareSnapshot
+    runtime_metrics: RuntimeMetrics
 
 
 class Experiment(TypedDict):
@@ -147,3 +174,7 @@ class Experiment(TypedDict):
     analysis_files: dict[str, ObjectId]
     runtime_metrics: Optional[RuntimeMetrics]
     firmware_snapshot: Optional[FirmwareSnapshot]
+    #: When an engine restart took this run over (``claim_resume``).
+    resumed_at: NotRequired[datetime]
+    #: Earlier runs, oldest first. Absent until the experiment is run again.
+    runs: NotRequired[list[ExperimentRun]]

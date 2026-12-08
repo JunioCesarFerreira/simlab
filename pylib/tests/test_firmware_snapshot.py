@@ -35,17 +35,19 @@ class _FakeExperimentRepo:
         self.saved: dict | None = None
         self.claims: list[str] = []
 
-    def claim_firmware_snapshot(self, experiment_id: str, claimed_at) -> bool:
+    def claim_firmware_snapshot(self, experiment_id: str, claimed_at) -> str | None:
         if self.claim_raises:
             raise RuntimeError("mongo down")
         self.claims.append(experiment_id)
         if self.claimed:
-            return False
+            return None
         self.claimed = True
-        return True
+        return "claim-1"
 
-    def set_firmware_snapshot(self, experiment_id: str, block: dict) -> bool:
+    def set_firmware_snapshot(self, experiment_id: str, block: dict,
+                              *, claim_id: str | None = None) -> bool:
         self.saved = block
+        self.saved_claim = claim_id
         return True
 
 
@@ -319,3 +321,21 @@ class TestIterSnapshotFiles:
     def test_unnamed_repository_gets_a_positional_folder(self):
         snapshot = {"repositories": [{"name": "", "files": [{"file_name": "node.c"}]}]}
         assert [name for name, _ in iter_snapshot_files(snapshot)] == ["repository_0"]
+
+
+class TestTheCaptureFollowsItsClaim:
+    """Written where the claim is, not on whatever execution is current.
+
+    Running the experiment again archives the claimed block into ``runs``;
+    the capture finishing after that belongs to the archived run.
+    """
+
+    def test_the_capture_is_written_with_its_claim(self):
+        repo = _FakeExperimentRepo()
+        mongo = SimpleNamespace(
+            experiment_repo=repo, source_repo=_FakeSourceRepo(), fs_handler=None)
+
+        capture_firmware_snapshot(mongo, {"_id": ObjectId(), "source_repository_options": {}})
+
+        assert repo.saved is not None
+        assert repo.saved_claim == "claim-1"

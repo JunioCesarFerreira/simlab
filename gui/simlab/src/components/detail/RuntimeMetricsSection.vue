@@ -46,6 +46,11 @@
       Collecting telemetry from Prometheus — the summary will appear shortly.
     </div>
 
+    <!-- An earlier run's record is closed: say what it holds, offer nothing. -->
+    <div v-else-if="needsAttention && archived" class="rm-note">
+      {{ archivedMessage }}
+    </div>
+
     <!-- Attention states: no consumption data recorded. Offer a manual retry. -->
     <div v-else-if="needsAttention" :class="['rm-alert', `rm-alert--${alertKind}`]">
       <div class="rm-alert-body">
@@ -145,7 +150,13 @@ const props = defineProps<{
   // True while the automatic collector is still expected to write a block
   // (just-finished run) — suppresses the "no data" alert during that window.
   pending?: boolean;
+  // An earlier run's number. Its record is closed: the charts read that run's
+  // artifact, and no manual collection is offered (it would write the
+  // current run's block).
+  run?: number;
 }>();
+
+const archived = computed(() => props.run !== undefined);
 
 const emit = defineEmits<{ (e: "collected"): void }>();
 
@@ -197,6 +208,21 @@ const alertMessage = computed(() => {
         : "The collection errored. You can retry it below.";
     default: // absent
       return "This experiment has no computational telemetry. You can collect it now from Prometheus over its execution window.";
+  }
+});
+
+const archivedMessage = computed(() => {
+  switch (status.value) {
+    case "unavailable":
+      return "Prometheus was unreachable when this run finished, and no telemetry was recorded for it.";
+    case "no_data":
+      return "Prometheus returned no samples for this run's window.";
+    case "failed":
+      return props.metrics?.error
+        ? `The collection for this run failed: ${props.metrics.error}.`
+        : "The collection for this run failed.";
+    default: // absent
+      return "No telemetry was recorded for this run.";
   }
 });
 
@@ -292,7 +318,7 @@ async function toggleCharts() {
     state.value = "loading";
     errorMsg.value = "";
     try {
-      data.value = await getRuntimeMetricsSeries(props.experimentId, MAX_POINTS);
+      data.value = await getRuntimeMetricsSeries(props.experimentId, MAX_POINTS, props.run);
       state.value = "ready";
     } catch (e) {
       errorMsg.value = e instanceof Error ? e.message : String(e);

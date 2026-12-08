@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import datetime
 from typing import Optional, Callable, Any, Iterable
 import gridfs
@@ -110,6 +111,56 @@ class ExperimentRepository:
             )
             return result.matched_count > 0
 
+    #: What belongs to one execution of an experiment rather than to the
+    #: experiment. Archived as an entry of ``runs`` when it is run again.
+    RUN_FIELDS = (
+        "status", "system_message", "start_time", "end_time", "resumed_at",
+        "firmware_snapshot", "runtime_metrics",
+    )
+
+    def run_again(self, experiment_id: str, allowed_from) -> bool:
+        """Put a finished experiment back to ``Waiting``, archiving the run it finished.
+
+        Running an experiment again *continues* it from its last generation,
+        so the experiment is one record across several executions. What
+        belongs to one execution does not carry over: its start and end, the
+        status and message it ended with, the firmware it ran and the
+        telemetry measured over its window. Overwritten or kept, each of those
+        misdescribed the next execution — ``start_time`` was rewritten, while
+        the firmware snapshot and the runtime metrics of the first run were
+        kept and read as the new run's.
+
+        So the run that finished is appended to ``runs`` and its fields are
+        cleared, in the same conditional write that moves the status. The
+        capture and the collection act on a *missing* block, so the next
+        execution records its own. Each entry carries its ``number`` (1, 2,
+        …; the current execution is ``len(runs) + 1``) and ``archived_at``.
+
+        A capture or a collection still in flight completes into the entry it
+        was claimed for (``claim_id``), not into the next execution.
+
+        Returns whether the move was made; ``False`` when the experiment does
+        not exist or is not in ``allowed_from``.
+        """
+        archived = {field: f"${field}" for field in self.RUN_FIELDS}
+        archived["number"] = {"$add": [{"$size": {"$ifNull": ["$runs", []]}}, 1]}
+        archived["archived_at"] = "$$NOW"
+        with self.connection.connect() as db:
+            result = db["experiments"].update_one(
+                {"_id": ObjectId(experiment_id), "status": {"$in": list(allowed_from)}},
+                [
+                    # Read before it is overwritten: one stage, evaluated
+                    # against the document as it was.
+                    {"$set": {
+                        "runs": {"$concatArrays": [
+                            {"$ifNull": ["$runs", []]}, [archived]]},
+                        "status": EnumStatus.WAITING.value,
+                    }},
+                    {"$unset": [f for f in self.RUN_FIELDS if f != "status"]},
+                ],
+            )
+            return result.matched_count > 0
+
     def is_cancelled(self, experiment_id: str) -> bool:
         """True when the experiment was marked CANCELLED (e.g. from the GUI) or deleted.
 
@@ -161,24 +212,39 @@ class ExperimentRepository:
     # ------------------------------
     # Firmware traceability
     # ------------------------------
-    def claim_firmware_snapshot(self, experiment_id: str, claimed_at: datetime) -> bool:
+    def claim_firmware_snapshot(
+        self, experiment_id: str, claimed_at: datetime
+    ) -> Optional[str]:
         """Atomically claim the firmware capture for an experiment.
 
         Only succeeds when no ``firmware_snapshot`` block exists yet, so a
         restarted engine (or a concurrent trigger) never copies the same
         firmware twice into GridFS.
+
+        Returns the claim's id, or ``None`` when the block already exists.
+        The id travels into :meth:`set_firmware_snapshot`, which writes the
+        capture wherever the claim now is (see :meth:`_write_claimed`).
         """
+        claim_id = uuid.uuid4().hex
         with self.connection.connect() as db:
             result = db["experiments"].update_one(
                 {"_id": ObjectId(experiment_id), "firmware_snapshot": {"$exists": False}},
                 {"$set": {"firmware_snapshot": {
                     "status": "capturing",
                     "claimed_at": claimed_at,
+                    "claim_id": claim_id,
                 }}}
             )
-            return result.modified_count > 0
+            return claim_id if result.modified_count > 0 else None
 
-    def set_firmware_snapshot(self, experiment_id: str, block: dict) -> bool:
+    def set_firmware_snapshot(
+        self, experiment_id: str, block: dict, *, claim_id: Optional[str] = None
+    ) -> bool:
+        """Record a capture. With ``claim_id``, where its claim is — see
+        :meth:`_write_claimed`; without one, on the current execution."""
+        if claim_id is not None:
+            return self._write_claimed(
+                experiment_id, "firmware_snapshot", block, claim_id)
         with self.connection.connect() as db:
             result = db["experiments"].update_one(
                 {"_id": ObjectId(experiment_id)},
@@ -186,42 +252,167 @@ class ExperimentRepository:
             )
             return result.modified_count > 0
 
-    def get_firmware_snapshot(self, experiment_id: str) -> Optional[dict]:
+    def _write_claimed(
+        self, experiment_id: str, field: str, block: dict, claim_id: str
+    ) -> bool:
+        """Write ``block`` into the ``field`` that holds ``claim_id``.
+
+        A capture or a collection is claimed on the current execution and
+        written when it ends — seconds or minutes later. Running the
+        experiment again in between archives the claimed block into ``runs``,
+        and an unconditional write would then land in the *next* execution,
+        which would also never record its own (the claim refuses an existing
+        block). So the write follows the claim: onto the current execution
+        while the claim is still there, onto the archived entry that carries
+        it otherwise. ``False`` when it is in neither — the experiment was
+        deleted.
+        """
+        written = {**block, "claim_id": claim_id}
+        oid = ObjectId(experiment_id)
+        with self.connection.connect() as db:
+            result = db["experiments"].update_one(
+                {"_id": oid, f"{field}.claim_id": claim_id},
+                {"$set": {field: written}})
+            if result.matched_count:
+                return True
+            result = db["experiments"].update_one(
+                {"_id": oid, f"runs.{field}.claim_id": claim_id},
+                {"$set": {f"runs.$.{field}": written}})
+            return result.matched_count > 0
+
+    def get_firmware_snapshot(
+        self, experiment_id: str, run: Optional[int] = None
+    ) -> Optional[dict]:
+        """The firmware snapshot of one execution.
+
+        ``run`` is an execution's number: an archived one (``runs[run - 1]``)
+        or the current one (``len(runs) + 1``); ``None`` is the current one.
+        ``None`` when the experiment, or that execution, does not exist; an
+        empty dict when the execution has no snapshot.
+        """
         try:
             oid = ObjectId(experiment_id)
         except errors.InvalidId:
             log.error("Invalid ID: %s", experiment_id)
             return None
+        projection = {"firmware_snapshot": 1}
+        if run is not None:
+            projection["runs.firmware_snapshot"] = 1
         with self.connection.connect() as db:
-            doc = db["experiments"].find_one({"_id": oid}, {"firmware_snapshot": 1})
+            doc = db["experiments"].find_one({"_id": oid}, projection)
             if doc is None:
                 return None
-            return doc.get("firmware_snapshot") or {}
+            execution = self.execution(doc, run)
+            if execution is None:
+                return None
+            return execution.get("firmware_snapshot") or {}
+
+    @staticmethod
+    def execution(doc: dict, run: Optional[int]) -> Optional[dict]:
+        """The fields of one execution of ``doc``, by number; ``None`` if there is none.
+
+        The current execution is the document itself and its number is
+        ``len(runs) + 1``; ``None`` also names it. The archived ones are
+        ``runs[number - 1]``.
+        """
+        runs = doc.get("runs") or []
+        if run is None or run == len(runs) + 1:
+            return doc
+        if 1 <= run <= len(runs):
+            return runs[run - 1] or {}
+        return None
 
     # ------------------------------
     # Runtime (computational) telemetry
     # ------------------------------
     def claim_runtime_metrics_collection(
-        self, experiment_id: str, started_at: datetime, finished_at: datetime
-    ) -> bool:
-        """Atomically claim telemetry collection for an experiment.
+        self, experiment_id: str, started_at: datetime, finished_at: datetime,
+        *, retry: bool = False,
+    ) -> Optional[str]:
+        """Atomically claim telemetry collection for one execution's window.
 
         Only succeeds when no ``runtime_metrics`` block exists yet, so exactly
-        one collector processes each experiment even with concurrent triggers.
+        one collector processes each execution even with concurrent triggers.
+
+        The window has to be the execution's: ``start_time`` and ``end_time``
+        equal to ``started_at`` and ``finished_at``. A collection is scheduled
+        when an execution finishes and runs after a delay; if the experiment
+        was run again meanwhile, its window belongs to the archived entry in
+        ``runs``, and the claim is made there — never on the execution that
+        started since, which would then never collect its own.
+
+        ``retry`` claims the current execution's block when it is in a
+        retryable state (``unavailable``, ``failed``) instead of missing — the
+        sweep's second pass at a window whose first collection could not
+        reach Prometheus. Still by window, so the retry cannot land on an
+        execution that started since; and never on an archived run, whose
+        record is closed.
+
+        Returns the claim's id, or ``None`` when the window's block already
+        exists (or no execution has that window). The id travels into
+        :meth:`set_runtime_metrics`.
         """
+        claim_id = uuid.uuid4().hex
+        block = {
+            "status": "collecting",
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "claimed_at": utc_now(),
+            "claim_id": claim_id,
+        }
+        oid = ObjectId(experiment_id)
+        claimable = (
+            {"runtime_metrics.status": {"$in": list(self._RETRYABLE_RUNTIME_METRICS_STATUS)}}
+            if retry else {"runtime_metrics": {"$exists": False}})
         with self.connection.connect() as db:
             result = db["experiments"].update_one(
-                {"_id": ObjectId(experiment_id), "runtime_metrics": {"$exists": False}},
+                {"_id": oid, **claimable,
+                 "start_time": started_at, "end_time": finished_at},
+                {"$set": {"runtime_metrics": block}}
+            )
+            if result.modified_count > 0:
+                return claim_id
+            if retry:
+                return None
+            result = db["experiments"].update_one(
+                {"_id": oid, "runs": {"$elemMatch": {
+                    "start_time": started_at, "end_time": finished_at,
+                    "runtime_metrics": {"$exists": False}}}},
+                {"$set": {"runs.$.runtime_metrics": block}}
+            )
+            return claim_id if result.modified_count > 0 else None
+
+    def force_runtime_metrics_claim(
+        self, experiment_id: str, started_at: datetime, finished_at: datetime
+    ) -> str:
+        """Take the current execution's collection over, whatever its block holds.
+
+        For a manual (re)collection: it overwrites the block instead of
+        claiming a missing one. Returns the claim's id, like
+        :meth:`claim_runtime_metrics_collection`.
+        """
+        claim_id = uuid.uuid4().hex
+        with self.connection.connect() as db:
+            db["experiments"].update_one(
+                {"_id": ObjectId(experiment_id)},
                 {"$set": {"runtime_metrics": {
                     "status": "collecting",
                     "started_at": started_at,
                     "finished_at": finished_at,
                     "claimed_at": utc_now(),
+                    "claim_id": claim_id,
                 }}}
             )
-            return result.modified_count > 0
+        return claim_id
 
-    def set_runtime_metrics(self, experiment_id: str, block: dict) -> bool:
+    def set_runtime_metrics(
+        self, experiment_id: str, block: dict, *, claim_id: Optional[str] = None
+    ) -> bool:
+        """Record a collection. With ``claim_id``, where its claim is — see
+        :meth:`_write_claimed`; without one, on the current execution."""
+        if claim_id is not None:
+            return self._write_claimed(
+                experiment_id, "runtime_metrics", block, claim_id)
         with self.connection.connect() as db:
             result = db["experiments"].update_one(
                 {"_id": ObjectId(experiment_id)},
@@ -387,16 +578,18 @@ class ExperimentRepository:
             exp_doc = db["experiments"].find_one(
                 {"_id": exp_oid},
                 {"analysis_files": 1, "runtime_metrics.artifact.file_id": 1,
-                 "firmware_snapshot": 1},
+                 "firmware_snapshot": 1, "runs.runtime_metrics.artifact.file_id": 1,
+                 "runs.firmware_snapshot": 1},
             )
             if exp_doc:
                 file_ids.extend((exp_doc.get("analysis_files") or {}).values())
-                file_ids.append(
-                    ((exp_doc.get("runtime_metrics") or {}).get("artifact") or {}).get("file_id")
-                )
-                file_ids.extend(
-                    self._collect_firmware_file_ids(exp_doc.get("firmware_snapshot"))
-                )
+                # The current execution and every archived one own theirs.
+                for run in [exp_doc, *(exp_doc.get("runs") or [])]:
+                    file_ids.append(
+                        ((run.get("runtime_metrics") or {}).get("artifact") or {})
+                        .get("file_id"))
+                    file_ids.extend(
+                        self._collect_firmware_file_ids(run.get("firmware_snapshot")))
 
             files_deleted = self._delete_files(fs, file_ids)
 
