@@ -151,7 +151,7 @@ body = {
         "node_col": "node",
         "time_col": "root_time_now",
         "metrics": [
-            # Same list as gui/simlab/src/services/defaultDataConversion.ts (firmware v2 columns).
+            # The metrics of firmware/rpl-udp-csma-v2/simlab-metrics.json (a test checks it).
             {"name": "latency", "kind": "median", "column": "latency"},
             {"name": "latency_mean", "kind": "mean", "column": "latency"},
             {"name": "latency_p95", "kind": "quantile", "column": "latency", "q": 0.95},

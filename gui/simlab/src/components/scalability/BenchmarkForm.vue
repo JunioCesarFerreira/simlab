@@ -24,12 +24,21 @@
           <span class="mono">{{ protocol }}</span>
           <select v-model="firmware[protocol]" :aria-label="`Source repository for ${protocol}`">
             <option value="">— not used —</option>
-            <option v-for="r in repositories" :key="r.id" :value="r.id">{{ r.name }}</option>
+            <option v-for="r in offered(protocol)" :key="r.id" :value="r.id">
+              {{ r.name }} · {{ r.manifest?.contract }}
+            </option>
           </select>
         </div>
         <small class="hint">
-          With only one protocol mapped, the workload's MAC gene is set to it.
+          With only one protocol mapped, the workload's MAC gene is set to it. Only firmware with a
+          valid manifest is offered, and a second one must follow the contract of the first.
         </small>
+        <small v-if="hiddenCount" class="hint">
+          {{ hiddenCount }} repositor{{ hiddenCount === 1 ? "y is" : "ies are" }} not offered:
+          without a valid manifest SimLab cannot tell which metrics
+          {{ hiddenCount === 1 ? "it gives" : "they give" }}.
+        </small>
+        <small v-for="issue in firmwareIssues" :key="issue" class="hint hint--error">{{ issue }}</small>
       </fieldset>
 
       <label class="field">
@@ -105,7 +114,14 @@ import { getAllRepositories } from "../../api/repositories";
 import { createBenchmark } from "../../api/scalability";
 import { exportProblem } from "../../services/exportProblemJson";
 import { exportChromosome } from "../../services/exportChromosomeJson";
-import { defaultDataConversion } from "../../services/defaultDataConversion";
+import {
+  choosableFor,
+  firmwareProblems,
+  isChoosable,
+  manifestConversion,
+  preferredFirmware,
+  repositoriesByKey,
+} from "../../lib/firmwareContract";
 import {
   DURATION_RANGE,
   MAX_REPETITIONS,
@@ -148,6 +164,24 @@ const cost = computed(() =>
 const firmwareOptions = computed(() =>
   Object.fromEntries(Object.entries(firmware).filter(([, id]) => id)),
 );
+const hiddenCount = computed(() => repositories.value.filter((r) => !isChoosable(r)).length);
+const chosen = computed(() => repositoriesByKey(firmwareOptions.value, repositories.value));
+const firmwareIssues = computed(() =>
+  Object.keys(firmwareOptions.value).length ? firmwareProblems(chosen.value)[0] : [],
+);
+/** The conversion the master-node evaluates each run with: the first firmware's. */
+const conversion = computed(() => {
+  const key = Object.keys(firmwareOptions.value).sort()[0];
+  const manifest = key ? repositories.value.find((r) => r.id === firmwareOptions.value[key])?.manifest : null;
+  return manifest ? manifestConversion(manifest) : null;
+});
+
+/** csma is never restricted; tsch only to csma's contract when csma is mapped. */
+function offered(protocol: string): SourceRepositoryDto[] {
+  const contract = protocol === "csma" ? null
+    : repositories.value.find((r) => r.id === firmware.csma)?.manifest?.contract ?? null;
+  return choosableFor(repositories.value, protocol, contract);
+}
 const canSubmit = computed(
   () =>
     !submitting.value &&
@@ -155,6 +189,8 @@ const canSubmit = computed(
     problemId.value.length > 0 &&
     parsed.value.ok &&
     Object.keys(firmwareOptions.value).length > 0 &&
+    firmwareIssues.value.length === 0 &&
+    conversion.value !== null &&
     repetitions.value >= 1 &&
     repetitions.value <= MAX_REPETITIONS &&
     duration.value >= DURATION_RANGE[0] &&
@@ -204,7 +240,7 @@ async function submit() {
       duration: duration.value,
       seed: seed.value,
       chromosome: providedChromosome.value,
-      data_conversion_config: defaultDataConversion() as unknown as Record<string, unknown>,
+      data_conversion_config: conversion.value as unknown as Record<string, unknown>,
     });
     emit("created", created);
   } catch (e) {
@@ -225,10 +261,9 @@ onMounted(async () => {
     const [p, r] = await Promise.all([listProblems(), getAllRepositories()]);
     problems.value = p;
     repositories.value = r;
-    // One repository is the common case; preselect it rather than make
-    // the form unusable until someone notices the empty select.
-    const only = r.length === 1 ? r[0] : undefined;
-    if (only) firmware.csma = only.id;
+    // Preselect the newest CSMA firmware rather than make the form unusable
+    // until someone notices the empty select.
+    firmware.csma = preferredFirmware(r, "csma")?.id ?? "";
   } catch (e) {
     error.value = describe(e);
   }

@@ -12,8 +12,8 @@ Two things here are easy to break by accident and expensive to notice late:
 
 Metric definitions: docs/markdown/FIRMWARE_METRICS.md
 """
-import ast
 import hashlib
+import json
 import logging
 import math
 import re
@@ -59,32 +59,12 @@ DELIBERATE_ALIASES = {
 
 
 def _default_conversion():
-    """The default data conversion, as util/create_exp.py defines it."""
-    tree = ast.parse((REPO / "util" / "create_exp.py").read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values):
-                if isinstance(key, ast.Constant) and key.value == "data_conversion_config":
-                    return ast.literal_eval(value)["metrics"]
-    raise AssertionError("could not find data_conversion_config in util/create_exp.py")
+    """The metrics the v2 manifest declares: what an experiment on v2 starts from.
 
-
-def _gui_default_conversion():
-    """The same list in gui/simlab/src/services/defaultDataConversion.ts, one metric per line."""
-    text = (REPO / "gui" / "simlab" / "src" / "services" / "defaultDataConversion.ts").read_text()
-    items = []
-    for line in re.findall(r"^\s*\{ (name: .*) \},\s*$", text, re.M):
-        pairs = re.findall(r'(\w+): ("[^"]*"|[\d.]+)', line)
-        items.append({k: (v.strip('"') if v.startswith('"') else float(v)) for k, v in pairs})
-    assert items, "could not read the metrics in defaultDataConversion.ts"
-    return items
-
-
-def test_the_gui_and_create_exp_have_the_same_default_conversion():
-    def norm(items):
-        return sorted((sorted((k, float(v) if isinstance(v, (int, float)) else v) for k, v in i.items())
-                       for i in items))
-    assert norm(_gui_default_conversion()) == norm(_default_conversion())
+    util/create_exp.py sends the same list (test_firmware_manifests.py checks it).
+    """
+    manifest = json.loads((CSMA_V2 / "simlab-metrics.json").read_text())
+    return manifest["metrics"]
 
 
 def test_v1_firmware_is_untouched():

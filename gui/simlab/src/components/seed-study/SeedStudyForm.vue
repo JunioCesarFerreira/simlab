@@ -31,9 +31,18 @@
       <label class="field">
         <span>Firmware</span>
         <select v-model="firmware" required :aria-label="`Source repository for ${protocol}`">
-          <option value="" disabled>Choose a repository…</option>
-          <option v-for="r in repositories" :key="r.id" :value="r.id">{{ r.name }}</option>
+          <option value="" disabled>
+            {{ offered.length ? "Choose a firmware…" : `No ${protocol} firmware with a manifest` }}
+          </option>
+          <option v-for="r in offered" :key="r.id" :value="r.id">
+            {{ r.name }} · {{ r.manifest?.contract }}
+          </option>
         </select>
+        <small v-if="hiddenCount" class="hint">
+          {{ hiddenCount }} repositor{{ hiddenCount === 1 ? "y is" : "ies are" }} not offered:
+          without a valid manifest SimLab cannot tell which metrics
+          {{ hiddenCount === 1 ? "it gives" : "they give" }}.
+        </small>
       </label>
 
       <label class="field">
@@ -146,6 +155,12 @@
         <legend>Objectives</legend>
         <div v-for="(objective, i) in objectives" :key="i" class="objective-row">
           <select v-model="objective.metric_name" :aria-label="`Objective ${i + 1} metric`">
+            <option
+              v-if="objective.metric_name && !metricNames.includes(objective.metric_name)"
+              :value="objective.metric_name"
+            >
+              {{ objective.metric_name }} (not given by this firmware)
+            </option>
             <option v-for="m in metricNames" :key="m" :value="m">{{ m }}</option>
           </select>
           <select v-model="objective.goal" :aria-label="`Objective ${i + 1} goal`">
@@ -186,6 +201,11 @@
         </div>
         <small class="hint">
           Use the aggregators the optimisation will use: the study evaluates that estimator.
+          The metrics are those the firmware's manifest declares.
+        </small>
+        <small v-if="droppedObjectives.length" class="hint hint--warn">
+          Removed {{ droppedObjectives.join(", ") }}: this firmware does not give
+          {{ droppedObjectives.length === 1 ? "it" : "them" }}.
         </small>
       </fieldset>
 
@@ -257,7 +277,14 @@ import {
   buildSeedAggregator,
   isValidSeedAggregator,
 } from "../../lib/seedAggregator";
-import { defaultDataConversion } from "../../services/defaultDataConversion";
+import {
+  choosableFor,
+  isChoosable,
+  manifestConversion,
+  objectiveProblems,
+  objectivesFor,
+  preferredFirmware,
+} from "../../lib/firmwareContract";
 import { exportChromosome } from "../../services/exportChromosomeJson";
 import { exportProblem } from "../../services/exportProblemJson";
 import {
@@ -316,7 +343,16 @@ const estimate = ref<StudyEstimate | null>(null);
 const submitting = ref(false);
 const error = ref("");
 
-const metricNames = defaultDataConversion().metrics.map((metric) => metric.name);
+// Only firmware with a valid manifest of this protocol can be chosen, and the
+// objectives are the metrics it declares.
+const offered = computed(() => choosableFor(repositories.value, protocol.value));
+const hiddenCount = computed(() => repositories.value.filter((r) => !isChoosable(r)).length);
+const manifest = computed(
+  () => repositories.value.find((r) => r.id === firmware.value)?.manifest ?? null,
+);
+const conversion = computed(() => (manifest.value ? manifestConversion(manifest.value) : null));
+const metricNames = computed(() => conversion.value?.metrics.map((metric) => metric.name) ?? []);
+const droppedObjectives = ref<string[]>([]);
 const seedCheck = computed(() => checkSeeds(importedSeeds.value));
 const seeds = computed(() =>
   seedMode.value === "generated" ? seedCount.value : importedSeeds.value.length,
@@ -337,6 +373,8 @@ const canSubmit = computed(
     name.value.length > 0 &&
     problemId.value.length > 0 &&
     firmware.value.length > 0 &&
+    conversion.value !== null &&
+    objectiveProblems(objectives.value, conversion.value).length === 0 &&
     seedsValid.value &&
     objectives.value.every((objective) => isValidSeedAggregator(objective.aggregator)) &&
     !cost.value.overLimit &&
@@ -359,7 +397,7 @@ function setTrim(index: number, raw: string) {
 }
 
 function addObjective() {
-  objectives.value.push({ metric_name: metricNames[0]!, goal: "min", aggregator: "mean" });
+  objectives.value.push({ metric_name: metricNames.value[0] ?? "", goal: "min", aggregator: "mean" });
 }
 
 async function onProblemChange() {
@@ -424,7 +462,7 @@ async function submit() {
         reliability: reliability.value,
       },
       control_replicates: controlReplicates.value,
-      data_conversion_config: defaultDataConversion() as unknown as Record<string, unknown>,
+      data_conversion_config: conversion.value as unknown as Record<string, unknown>,
     });
     emit("created", created);
   } catch (e) {
@@ -460,8 +498,7 @@ onMounted(async () => {
     const [p, r] = await Promise.all([listProblems(), getAllRepositories()]);
     problems.value = p;
     repositories.value = r;
-    const named = r.find((repository) => repository.name.includes(protocol.value));
-    firmware.value = (named ?? (r.length === 1 ? r[0] : undefined))?.id ?? "";
+    firmware.value = preferredFirmware(r, protocol.value)?.id ?? "";
   } catch (e) {
     error.value = describe(e);
   }
@@ -469,8 +506,15 @@ onMounted(async () => {
 });
 
 watch(protocol, (next) => {
-  const named = repositories.value.find((repository) => repository.name.includes(next));
-  if (named) firmware.value = named.id;
+  firmware.value = preferredFirmware(repositories.value, next)?.id ?? "";
+});
+
+// A firmware that declares other metrics drops the objectives it cannot give.
+watch(conversion, (next) => {
+  if (!next) return;
+  const kept = objectivesFor(objectives.value, next, defaultObjectives());
+  objectives.value = kept.objectives;
+  droppedObjectives.value = kept.dropped;
 });
 </script>
 
