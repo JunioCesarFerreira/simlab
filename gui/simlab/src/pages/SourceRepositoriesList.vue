@@ -31,6 +31,16 @@
         </div>
         <p v-if="r.description" class="repo-desc">{{ r.description }}</p>
         <div class="repo-meta">
+          <span
+            v-if="r.manifest"
+            class="manifest-pill manifest-pill--ok"
+            title="Has a valid metrics manifest: can be chosen for experiments"
+          >{{ r.manifest.mac }} · {{ r.manifest.contract }}</span>
+          <span
+            v-else
+            class="manifest-pill manifest-pill--off"
+            :title="r.manifest_error ?? 'No simlab-metrics.json: not offered for experiments'"
+          >{{ r.manifest_error ? 'invalid manifest' : 'no manifest' }}</span>
           <span class="file-pill">{{ r.source_files.length }} file{{ r.source_files.length !== 1 ? 's' : '' }}</span>
           <span class="repo-id mono" :title="r.id">{{ r.id.slice(-8) }}</span>
         </div>
@@ -203,7 +213,13 @@ function formatBytes(b: number): string {
 .repo-icon { font-size: 18px; color: var(--color-primary); flex-shrink: 0; }
 .repo-name { font-size: 15px; font-weight: 700; color: var(--color-text); }
 .repo-desc { font-size: 12px; color: var(--color-text-muted); margin: 0; line-height: 1.4; }
-.repo-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.repo-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
+.manifest-pill {
+  font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--color-border);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%;
+}
+.manifest-pill--ok { border-color: #86efac; color: #15803d; }
+.manifest-pill--off { border-color: #fbbf24; color: #b45309; }
 .file-pill {
   font-size: 11px; font-weight: 600; padding: 2px 8px;
   background: var(--color-primary-light); color: var(--color-primary); border-radius: 99px;

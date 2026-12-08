@@ -44,6 +44,11 @@
         <summary class="fw-repo-head">
           <span class="fw-repo-name">{{ repo.name || "(unnamed repository)" }}</span>
           <span v-if="optionsLabel(repo)" class="fw-chip">{{ optionsLabel(repo) }}</span>
+          <span
+            v-if="repo.contract"
+            class="fw-chip"
+            title="The contract of the firmware's metrics manifest when the run started"
+          >{{ repo.contract }}</span>
           <span class="fw-count">{{ repo.files.length }}</span>
         </summary>
 

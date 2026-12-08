@@ -130,6 +130,22 @@ beforeEach(() => {
 });
 afterEach(() => unmounts.splice(0).forEach((unmount) => unmount()));
 
+describe("FirmwareSnapshotSection: the metrics contract", () => {
+  it("shows the contract a repository had when the run started", () => {
+    const withContract: FirmwareSnapshotDto = {
+      ...snapshot,
+      repositories: [{ ...snapshot.repositories[0]!, contract: "rpl-udp-report/2", mac: "csma" }],
+    };
+    expect(textOf(mount({ experimentId: "exp-1", snapshot: withContract, started: true })))
+      .toContain("rpl-udp-report/2");
+  });
+
+  it("shows none for a run from before the manifests", () => {
+    expect(textOf(mount({ experimentId: "exp-1", snapshot, started: true })))
+      .not.toContain("rpl-udp-report");
+  });
+});
+
 describe("FirmwareSnapshotSection", () => {
   it("lists every captured file with its size and digest", () => {
     const root = mount({ experimentId: "exp-1", snapshot, started: true });

@@ -25,6 +25,8 @@
         </div>
       </div>
 
+      <FirmwareManifestPanel :repository="repo" :refreshing="refreshing" @refresh="rereadManifest" />
+
       <!-- Files section -->
       <div class="section-header">
         <span class="section-title">
@@ -198,9 +200,11 @@ import {
   removeFileFromRepository,
   deleteRepository,
   downloadRepository,
+  refreshManifest,
 } from '../api/repositories'
 import type { SourceRepositoryDto } from '../types/simlab'
 import SourceFileViewer from '../components/sources/SourceFileViewer.vue'
+import FirmwareManifestPanel from '../components/sources/FirmwareManifestPanel.vue'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -222,6 +226,23 @@ async function load() {
 }
 
 onMounted(load)
+
+// ── Manifest ──────────────────────────────────────────────────────────────────
+// The API reads it whenever files are added or removed here; this is for a
+// repository whose files changed some other way.
+
+const refreshing = ref(false)
+
+async function rereadManifest() {
+  refreshing.value = true
+  try {
+    repo.value = await refreshManifest(props.id)
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    refreshing.value = false
+  }
+}
 
 // ── Download ──────────────────────────────────────────────────────────────────
 
