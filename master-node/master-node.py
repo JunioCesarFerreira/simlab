@@ -60,6 +60,7 @@ from pylib.db import create_mongo_repository_factory, MongoRepository, EnumStatu
 from pylib.db.models import Simulation, SourceRepository
 from pylib.db.repositories.simulation import SimulationRepository
 from pylib import cooja_files
+from pylib import firmware_contract
 from pylib import statistics
 from pylib import rpl_dodag
 
@@ -674,8 +675,21 @@ def _collect_result(
             ) from error
         log.info("[%s] Log saved with ID: %s", where, log_id)
 
+        # The experiment's conversion names the firmware's node, time and hops
+        # columns (from its manifest). Read before the CSV is written, which
+        # sorts by them; if it cannot be read here, the evaluation below reads
+        # it again and fails the way it always did.
         try:
-            cooja_files.convert_cooja_log_to_csv(log_path, csv_path)
+            cfg = mongo.experiment_repo.get_metrics_data_conversion(
+                str(sim["experiment_id"]))
+        except Exception:
+            log.exception("[%s] could not read the data conversion", where)
+            cfg = None
+        node_col, time_col, hops_col = firmware_contract.root_columns(cfg)
+
+        try:
+            cooja_files.convert_cooja_log_to_csv(
+                log_path, csv_path, node_col=node_col, time_col=time_col)
             csv_id = mongo.fs_handler.upload_file(csv_path, "sim_result.csv")
         except Exception as error:
             raise CollectionFailed(
@@ -707,9 +721,9 @@ def _collect_result(
                 deployed = None
             try:
                 df = pd.DataFrame() if nothing_reported else pd.read_csv(csv_path)
-                exp_id = sim["experiment_id"]
-                cfg = mongo.experiment_repo.get_metrics_data_conversion(
-                    str(exp_id))
+                if cfg is None:
+                    cfg = mongo.experiment_repo.get_metrics_data_conversion(
+                        str(sim["experiment_id"]))
                 net_meas = statistics.evaluate_config(
                     df, cfg, log, deployed_nodes=deployed,
                     nothing_reported=nothing_reported)
@@ -725,7 +739,8 @@ def _collect_result(
             # Best-effort: never let it fail the simulation result.
             dodag = None
             try:
-                dodag = rpl_dodag.analyze_dodag_full(log_path)
+                dodag = rpl_dodag.analyze_dodag_full(
+                    log_path, columns=(node_col, time_col, hops_col))
                 log.info(
                     "[%s] DODAG: %d/%d joined, convergence=%s ms",
                     where,

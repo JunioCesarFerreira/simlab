@@ -114,7 +114,7 @@ from bson import ObjectId                                      # noqa: E402
 from lib.credentials import SecretOpener                        # noqa: E402
 from lib.detached import ATTEMPT_FILE, attempt_tag, is_foreign  # noqa: E402
 from lib.transport import build_transport                       # noqa: E402
-from pylib import cooja_files                                   # noqa: E402
+from pylib import cooja_files, firmware_contract                # noqa: E402
 from pylib.crypto.sealed import DEFAULT_KEY_PATH, Keystore      # noqa: E402
 from pylib.db import create_mongo_repository_factory            # noqa: E402
 from pylib.db.models.enums import EnumStatus                    # noqa: E402
@@ -294,7 +294,11 @@ def cmd_publish(args) -> None:
     local = _fetch(mongo, sim, record, out_dir, args.original)
 
     csv_path = out_dir / f"sim_{sim['_id']}.csv"
-    cooja_files.convert_cooja_log_to_csv(str(local), str(csv_path))
+    # Sorted by the firmware's node and time columns, as the master-node does.
+    node_col, time_col, _ = firmware_contract.root_columns(
+        mongo.experiment_repo.get_metrics_data_conversion(str(sim["experiment_id"])))
+    cooja_files.convert_cooja_log_to_csv(
+        str(local), str(csv_path), node_col=node_col, time_col=time_col)
     if not csv_path.exists() or csv_path.stat().st_size == 0:
         raise SystemExit(
             "the testlog converted to an empty CSV; there are no metrics to "

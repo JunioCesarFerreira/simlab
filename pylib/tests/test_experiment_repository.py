@@ -329,3 +329,26 @@ class TestArchivedRunsDieWithTheExperiment:
             ExperimentRepository(connection).delete(str(ObjectId()))
 
         assert set(deleted) == {current_fw, old_fw, current_rm, old_rm}
+
+
+def test_the_conversion_read_for_a_run_includes_the_hops_column():
+    """The master-node reads the firmware's node, time and hops columns from it."""
+    from contextlib import contextmanager
+    db = MagicMock()
+    collection = db.__getitem__.return_value
+    collection.find_one.return_value = {"data_conversion_config": {
+        "node_col": "node", "time_col": "root_time_now", "hops_col": "hops", "metrics": []}}
+    connection = MagicMock()
+
+    @contextmanager
+    def connect():
+        yield db
+    connection.connect = connect
+    repo = ExperimentRepository.__new__(ExperimentRepository)
+    repo.connection = connection
+
+    cfg = repo.get_metrics_data_conversion(str(ObjectId()))
+
+    projection = collection.find_one.call_args.args[1]
+    assert projection["data_conversion_config.hops_col"] == 1
+    assert cfg["hops_col"] == "hops"

@@ -22,8 +22,12 @@ class ObjetiveItem(TypedDict):
 
 
 class DataConversionConfig(TypedDict):
+    # The node, time and hops columns of the firmware's records, from its
+    # manifest. hops_col is absent on experiments created before manifests,
+    # and on a firmware that prints no hops.
     node_col: str
     time_col: str
+    hops_col: NotRequired[str]
     metrics: list[MetricItem]
 
 

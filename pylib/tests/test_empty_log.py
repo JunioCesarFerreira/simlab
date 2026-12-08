@@ -53,3 +53,13 @@ def test_nothing_reported_counts_zero_and_leaves_the_rest_without_value():
 def test_without_the_number_of_nodes_coverage_has_no_value():
     metrics = evaluate_config(pd.DataFrame(), CONFIG, LOG, nothing_reported=True)
     assert math.isnan(metrics["coverage"])
+
+
+def test_the_csv_is_sorted_by_the_firmware_s_own_columns(tmp_path):
+    log = tmp_path / "COOJA.testlog"
+    log.write_text(
+        '[Mote:1] {"id":"b", "clock":20}\n'
+        '[Mote:1] {"id":"a", "clock":30}\n'
+        '[Mote:1] {"id":"a", "clock":10}\n')
+    df = cooja_log_to_csv(log, tmp_path / "out.csv", node_col="id", time_col="clock")
+    assert list(zip(df["id"], df["clock"])) == [("a", 10), ("a", 30), ("b", 20)]

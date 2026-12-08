@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pylib.db import create_mongo_repository_factory  # noqa: E402
-from pylib import rpl_dodag  # noqa: E402
+from pylib import firmware_contract, rpl_dodag  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -61,13 +61,14 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def _analyze_log_bytes(data: bytes, stability_window_ms: float) -> dict:
+def _analyze_log_bytes(data: bytes, stability_window_ms: float,
+                       columns: tuple[str, str, str]) -> dict:
     """Run the DODAG analysis on raw log bytes via a temp file."""
     with tempfile.NamedTemporaryFile("wb", suffix=".log", delete=False) as tmp:
         tmp.write(data)
         tmp_path = tmp.name
     try:
-        return rpl_dodag.analyze_dodag_full(tmp_path, stability_window_ms)
+        return rpl_dodag.analyze_dodag_full(tmp_path, stability_window_ms, columns)
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
@@ -83,6 +84,9 @@ def main() -> int:
     print(f"Found {len(sims)} simulation(s) in status '{args.status}'"
           f"  (mode: {'APPLY' if args.apply else 'DRY-RUN'})")
 
+    # The firmware's node, time and hops columns, per experiment.
+    columns_of: dict[str, tuple[str, str, str]] = {}
+
     n_ok = n_skipped = n_nolog = n_err = 0
     for sim in sims:
         sim_id = sim["_id"]
@@ -96,8 +100,12 @@ def main() -> int:
             continue
 
         try:
+            exp_id = str(sim.get("experiment_id"))
+            if exp_id not in columns_of:
+                columns_of[exp_id] = firmware_contract.root_columns(
+                    factory.experiment_repo.get_metrics_data_conversion(exp_id))
             data = factory.fs_handler.read_file_content(str(log_id))
-            dodag = _analyze_log_bytes(data, args.stability_window_ms)
+            dodag = _analyze_log_bytes(data, args.stability_window_ms, columns_of[exp_id])
         except Exception as exc:  # noqa: BLE001 - report and continue
             print(f"  [ERR ] {sim_id}: {exc}")
             n_err += 1

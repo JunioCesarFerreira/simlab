@@ -63,11 +63,11 @@ def wired(entry, monkeypatch, tmp_path):
         entry, "SET", dataclasses.replace(entry.SET, local_log_dir=str(tmp_path)))
     monkeypatch.setattr(
         entry.cooja_files, "convert_cooja_log_to_csv",
-        lambda log_path, csv_path: Path(csv_path).write_text("node,time\n1,0\n"))
+        lambda log_path, csv_path, **_: Path(csv_path).write_text("node,time\n1,0\n"))
     monkeypatch.setattr(
         entry.statistics, "evaluate_config", lambda df, cfg, log, **_: {"latency": 1.0})
     monkeypatch.setattr(
-        entry.rpl_dodag, "analyze_dodag_full", lambda path: None)
+        entry.rpl_dodag, "analyze_dodag_full", lambda path, **_: None)
 
     def build(*, outcome=None, mark_busy=True, held=True):
         mongo = MagicMock()
@@ -342,3 +342,59 @@ class TestCollectionIsRetryable:
 
         transport.get_file.assert_not_called()
         assert mongo.simulation_repo.mark_error.call_count == 1
+
+
+class TestTheFirmwareColumns:
+    """The node, time and hops columns come from the experiment's conversion,
+    which takes them from the firmware's manifest: a firmware that names its
+    time column otherwise is sorted and analysed by its own names."""
+
+    def _spy(self, entry, monkeypatch):
+        seen = {}
+
+        def convert(log_path, csv_path, **kw):
+            seen["csv"] = kw
+            Path(csv_path).write_text("id,clock\n1,0\n")
+
+        def dodag(path, **kw):
+            seen["dodag"] = kw
+            return None
+
+        monkeypatch.setattr(entry.cooja_files, "convert_cooja_log_to_csv", convert)
+        monkeypatch.setattr(entry.rpl_dodag, "analyze_dodag_full", dodag)
+        return seen
+
+    def test_the_conversion_names_them(self, wired, entry, monkeypatch):
+        seen = self._spy(entry, monkeypatch)
+        runner, mongo, _, _ = wired()
+        mongo.experiment_repo.get_metrics_data_conversion.return_value = {
+            "node_col": "id", "time_col": "clock", "hops_col": "depth", "metrics": []}
+
+        runner.run(SIM, HOST, RESOURCE, ATTEMPT)
+
+        assert seen["csv"] == {"node_col": "id", "time_col": "clock"}
+        assert seen["dodag"] == {"columns": ("id", "clock", "depth")}
+        mongo.simulation_repo.mark_done.assert_called_once()
+        # Read once, before the CSV is written, and used for the evaluation too.
+        assert mongo.experiment_repo.get_metrics_data_conversion.call_count == 1
+
+    def test_an_experiment_from_before_the_manifests(self, wired, entry, monkeypatch):
+        seen = self._spy(entry, monkeypatch)
+        runner, mongo, _, _ = wired()
+        mongo.experiment_repo.get_metrics_data_conversion.return_value = {
+            "node_col": "node", "time_col": "root_time_now", "metrics": []}
+
+        runner.run(SIM, HOST, RESOURCE, ATTEMPT)
+
+        assert seen["dodag"] == {"columns": ("node", "root_time_now", "hops")}
+
+    def test_a_conversion_that_cannot_be_read_fails_the_evaluation_as_before(
+            self, wired, entry, monkeypatch):
+        self._spy(entry, monkeypatch)
+        runner, mongo, _, _ = wired()
+        mongo.experiment_repo.get_metrics_data_conversion.side_effect = RuntimeError("mongo")
+
+        runner.run(SIM, HOST, RESOURCE, ATTEMPT)
+
+        mongo.simulation_repo.mark_done.assert_not_called()
+        assert "could not be evaluated" in str(mongo.simulation_repo.mark_error.call_args)

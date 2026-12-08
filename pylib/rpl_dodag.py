@@ -38,11 +38,15 @@ TIME_COL = "root_time_now"
 HOPS_COL = "hops"
 
 
-def load_root_metrics(log_path: str | Path) -> pd.DataFrame:
+def load_root_metrics(
+    log_path: str | Path,
+    node_col: str = NODE_COL,
+    time_col: str = TIME_COL,
+) -> pd.DataFrame:
     """Load the root JSON metrics stream from a raw COOJA testlog into a frame."""
     df = pd.DataFrame(read_root_records(Path(log_path)))
-    if not df.empty and {NODE_COL, TIME_COL} <= set(df.columns):
-        df = df.sort_values([NODE_COL, TIME_COL]).reset_index(drop=True)
+    if not df.empty and {node_col, time_col} <= set(df.columns):
+        df = df.sort_values([node_col, time_col]).reset_index(drop=True)
     return df
 
 
@@ -142,10 +146,17 @@ def analyze_dodag(
 def analyze_log(
     log_path: str | Path,
     expected_nodes: Optional[int] = None,
+    node_col: str = NODE_COL,
+    time_col: str = TIME_COL,
+    hops_col: str = HOPS_COL,
 ) -> dict:
-    """Convenience: read a raw COOJA testlog and return the DODAG summary."""
-    df = load_root_metrics(log_path)
-    return analyze_dodag(df, expected_nodes=expected_nodes)
+    """Convenience: read a raw COOJA testlog and return the DODAG summary.
+
+    The columns are the firmware's; its manifest names them.
+    """
+    df = load_root_metrics(log_path, node_col, time_col)
+    return analyze_dodag(df, node_col=node_col, time_col=time_col,
+                         hops_col=hops_col, expected_nodes=expected_nodes)
 
 
 # --------------------------------------------------------------------------- #
@@ -378,6 +389,7 @@ def analyze_dodag_exact(
 def analyze_dodag_full(
     log_path: str | Path,
     stability_window_ms: float = 60_000.0,
+    columns: Optional[tuple[str, str, str]] = None,
 ) -> dict:
     """One-shot DODAG summary for persistence: approximate + exact, self-contained.
 
@@ -388,13 +400,18 @@ def analyze_dodag_full(
     * ``approx`` — first-contact based summary (works even on legacy logs);
     * ``tree`` / ``convergence`` — exact results when firmware ``[RPL]`` events
       are present (empty/False otherwise).
+
+    ``columns`` are the node, time and hops columns of the root's records,
+    from the experiment's conversion (:func:`pylib.firmware_contract.root_columns`).
     """
+    node_col, time_col, hops_col = columns or (NODE_COL, TIME_COL, HOPS_COL)
     deployed = count_deployed_nodes(log_path)
     expected = deployed or None
     exact = analyze_dodag_exact(log_path, stability_window_ms, expected)
     return {
         "deployed_nodes": deployed,
-        "approx": analyze_log(log_path, expected_nodes=expected),
+        "approx": analyze_log(log_path, expected_nodes=expected, node_col=node_col,
+                              time_col=time_col, hops_col=hops_col),
         "tree": exact["tree"],
         "convergence": exact["convergence"],
     }

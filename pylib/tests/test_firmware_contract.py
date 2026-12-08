@@ -135,3 +135,16 @@ def test_column_names_alone_do_not_make_a_pair():
     tsch = {**VALID, "mac": "tsch", "contract": "demo/2"}
     problems = fc.pair_problems({"csma": VALID, "tsch": tsch})
     assert len(problems) == 1 and "different contracts" in problems[0]
+
+
+class TestRootColumns:
+    def test_from_the_conversion(self):
+        assert fc.root_columns({"node_col": "id", "time_col": "clock", "hops_col": "depth"}) == (
+            "id", "clock", "depth")
+
+    def test_a_conversion_from_before_the_manifests(self):
+        assert fc.root_columns({"node_col": "node", "time_col": "root_time_now"}) == (
+            "node", "root_time_now", "hops")
+
+    def test_no_conversion(self):
+        assert fc.root_columns(None) == fc.LEGACY_ROOT_COLUMNS

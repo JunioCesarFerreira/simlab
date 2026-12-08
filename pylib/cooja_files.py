@@ -42,5 +42,10 @@ def convert_simulation_files(
         output_file=outsim
     )
     
-def convert_cooja_log_to_csv(cooja_log_input: str, csv_output: str) -> None:
-    _cooja_log_to_csv(Path(cooja_log_input), Path(csv_output))
+def convert_cooja_log_to_csv(
+    cooja_log_input: str,
+    csv_output: str,
+    node_col: str = "node",
+    time_col: str = "root_time_now",
+) -> None:
+    _cooja_log_to_csv(Path(cooja_log_input), Path(csv_output), node_col, time_col)

@@ -251,10 +251,10 @@ def wire(entry, monkeypatch, tmp_path):
             sim_timeout_sec=5))
     monkeypatch.setattr(
         entry.cooja_files, "convert_cooja_log_to_csv",
-        lambda log_path, csv_path: Path(csv_path).write_text("node,time\n1,0\n"))
+        lambda log_path, csv_path, **_: Path(csv_path).write_text("node,time\n1,0\n"))
     monkeypatch.setattr(
         entry.statistics, "evaluate_config", lambda df, cfg, log, **_: {"latency": 1.0})
-    monkeypatch.setattr(entry.rpl_dodag, "analyze_dodag_full", lambda path: None)
+    monkeypatch.setattr(entry.rpl_dodag, "analyze_dodag_full", lambda path, **_: None)
 
     def build(container: ScriptedContainer, *, heartbeat=3600.0,
               budget=3600.0, **repo):
@@ -446,7 +446,7 @@ class TestNoReportReachedTheRoot:
     def test_it_is_published_with_its_counts_at_zero(self, wire, monkeypatch, entry):
         from pylib.cooja_builder.csv_converter import cooja_log_to_csv
         monkeypatch.setattr(entry.cooja_files, "convert_cooja_log_to_csv",
-                            lambda log_path, csv_path: cooja_log_to_csv(Path(log_path), Path(csv_path)))
+                            lambda log_path, csv_path, **kw: cooja_log_to_csv(Path(log_path), Path(csv_path), **kw))
         monkeypatch.setattr(entry.statistics, "evaluate_config", REAL_EVALUATE)
         monkeypatch.setattr(entry.rpl_dodag, "count_deployed_nodes", lambda path: 12)
         container = ScriptedContainer(alive=False, exit_code=0, testlog="Starting Cooja\nTest ended\n")
@@ -1196,10 +1196,10 @@ def late(entry, monkeypatch, tmp_path):
         entry, "SET", dataclasses.replace(entry.SET, local_log_dir=str(tmp_path)))
     monkeypatch.setattr(
         entry.cooja_files, "convert_cooja_log_to_csv",
-        lambda log_path, csv_path: Path(csv_path).write_text("node,time\n1,0\n"))
+        lambda log_path, csv_path, **_: Path(csv_path).write_text("node,time\n1,0\n"))
     monkeypatch.setattr(
         entry.statistics, "evaluate_config", lambda df, cfg, log, **_: {"latency": 1.0})
-    monkeypatch.setattr(entry.rpl_dodag, "analyze_dodag_full", lambda path: None)
+    monkeypatch.setattr(entry.rpl_dodag, "analyze_dodag_full", lambda path, **_: None)
 
     def build(container: ScriptedContainer, *, status="Error", keep=True):
         mongo = MagicMock()

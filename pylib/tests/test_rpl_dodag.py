@@ -190,3 +190,31 @@ def test_empty_events_are_safe(tmp_path):
     assert read_rpl_events(empty) == []
     assert build_dodag_tree([])["root"] is None
     assert stable_convergence([])["converged"] is False
+
+
+# ── Columns named by the firmware's manifest ─────────────────────────────────
+
+_RENAMED_LOG = (
+    '[Mote:1] {"id":"fd00::203", "clock":45000, "depth":2}\n'
+    '[Mote:1] {"id":"fd00::202", "clock":22000, "depth":1}\n'
+    '[Mote:1] {"id":"fd00::202", "clock":12000, "depth":1}\n'
+    '[Mote:2] Starting\n[Mote:3] Starting\n'
+)
+
+
+def test_a_firmware_with_its_own_column_names(tmp_path):
+    log = tmp_path / "renamed.testlog"
+    log.write_text(_RENAMED_LOG)
+    df = load_root_metrics(log, node_col="id", time_col="clock")
+    assert list(df["clock"]) == [12000, 22000, 45000]
+    full = analyze_dodag_full(log, columns=("id", "clock", "depth"))
+    assert full["approx"]["n_nodes_joined"] == 2
+    assert full["approx"]["approx_max_depth"] == 2
+    assert full["approx"]["approx_first_join_ms"] == 12000
+
+
+def test_the_default_names_find_nothing_in_such_a_log(tmp_path):
+    """What the analysis did before the columns came from the manifest."""
+    log = tmp_path / "renamed.testlog"
+    log.write_text(_RENAMED_LOG)
+    assert analyze_dodag_full(log)["approx"]["n_nodes_joined"] == 0

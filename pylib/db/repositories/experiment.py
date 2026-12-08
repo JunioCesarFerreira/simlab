@@ -524,6 +524,7 @@ class ExperimentRepository:
                     "_id": 0,
                     "data_conversion_config.node_col": 1,
                     "data_conversion_config.time_col": 1,
+                    "data_conversion_config.hops_col": 1,
                     "data_conversion_config.metrics": 1,
                 }
             )

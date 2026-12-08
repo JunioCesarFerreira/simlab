@@ -279,6 +279,14 @@ class TestCreateExperimentFirmware:
         self._refused(client, mock_factory, self._payload({"csma": CSMA_FW_ID}, conversion),
                       "data_conversion_config.time_col is 'time', but the firmware")
 
+    def test_the_hops_column_reaches_the_database(self, client, mock_factory):
+        """Undeclared in the model, validation would drop it on the way in."""
+        mock_factory.experiment_repo.insert.return_value = ObjectId(EXP_ID)
+        resp = client.post(f"{BASE}/", json=self._payload({"csma": CSMA_FW_ID}))
+        assert resp.status_code == 200, resp.text
+        stored = mock_factory.experiment_repo.insert.call_args.args[0]
+        assert stored["data_conversion_config"]["hops_col"] == "hops"
+
     def test_every_problem_is_named(self, client, mock_factory):
         resp = client.post(f"{BASE}/", json=self._payload(
             {"csma": TSCH_FW_ID}, objectives=[{"metric_name": "lifetime", "goal": "max"}]))

@@ -11,7 +11,7 @@ def read_root_records(cooja_log_input: Path) -> list[dict]:
     """Extract the root's per-node JSON metric records from a COOJA testlog.
 
     Each record is one metrics report received by the root (Mote:1) from a
-    sensor node, carrying at least ``node`` and ``root_time_now``. Lines that
+    sensor node, carrying the node and time columns the firmware names. Lines that
     are not root JSON, or that fail to parse, are skipped.
     """
     rows: list[dict] = []
@@ -27,7 +27,17 @@ def read_root_records(cooja_log_input: Path) -> list[dict]:
     return rows
 
 
-def cooja_log_to_csv(cooja_log_input: Path, csv_output: Path) -> pd.DataFrame:
+def cooja_log_to_csv(
+    cooja_log_input: Path,
+    csv_output: Path,
+    node_col: str = "node",
+    time_col: str = "root_time_now",
+) -> pd.DataFrame:
+    """Write the root's records as CSV, sorted by node and time.
+
+    ``node_col`` and ``time_col`` are the firmware's (its manifest names them);
+    without both columns the rows keep the order the root printed them in.
+    """
     rows = read_root_records(cooja_log_input)
 
     # -------------------------- DataFrame bruto --------------------------------
@@ -40,10 +50,8 @@ def cooja_log_to_csv(cooja_log_input: Path, csv_output: Path) -> pd.DataFrame:
         csv_output.write_text("")
         return df
 
-    REQUIRED_COLUMNS = {"node", "root_time_now"}
-    missing = REQUIRED_COLUMNS - set(df.columns)
-    if not missing:
-        df.sort_values(["node", "root_time_now"], inplace=True)
+    if {node_col, time_col} <= set(df.columns):
+        df.sort_values([node_col, time_col], inplace=True)
 
     df.to_csv(csv_output, index=False)
     return df

@@ -45,6 +45,24 @@ class ManifestError(ValueError):
     """A manifest that does not say, or does not say coherently, what the firmware prints."""
 
 
+#: The columns of experiments created before the manifests: every firmware
+#: SimLab shipped then named them so.
+LEGACY_ROOT_COLUMNS = ("node", "root_time_now", "hops")
+
+
+def root_columns(conversion: Optional[Mapping[str, Any]]) -> tuple[str, str, str]:
+    """The node, time and hops columns an experiment's conversion names.
+
+    They come from the firmware's manifest when the experiment is created; a
+    conversion stored before that falls back to the names every firmware used.
+    """
+    conversion = conversion or {}
+    node, time, hops = LEGACY_ROOT_COLUMNS
+    return (conversion.get("node_col") or node,
+            conversion.get("time_col") or time,
+            conversion.get("hops_col") or hops)
+
+
 def _metrics_of(conversion: Optional[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     items = (conversion or {}).get("metrics") or []
     return [m for m in items if isinstance(m, Mapping)]

@@ -20,6 +20,9 @@ class MetricItemDto(TypedDict):
 class DataConversionConfigDto(TypedDict):
     node_col: str
     time_col: str
+    # The firmware's hops column (its manifest's roles.hops). Declared so that
+    # validation keeps it: an undeclared key would be dropped on the way in.
+    hops_col: NotRequired[str]
     metrics: list[MetricItemDto]
 
 
