@@ -1,0 +1,2119 @@
+{
+  "_about": "Cases run by pylib/tests/test_firmware_contract.py and gui/simlab/src/lib/__tests__/firmwareContract.spec.ts: both implementations must give these problems, word for word. Regenerate only after checking a change by hand.",
+  "manifest_cases": [
+    {
+      "name": "valid",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": []
+    },
+    {
+      "name": "hops is optional",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": []
+    },
+    {
+      "name": "not an object",
+      "manifest": [
+        1,
+        2
+      ],
+      "problems": [
+        "the manifest must be a JSON object"
+      ]
+    },
+    {
+      "name": "wrong version, contract, mac and unit",
+      "manifest": {
+        "manifest_version": 2,
+        "contract": " ",
+        "mac": "ble",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "s",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "manifest_version must be 1",
+        "contract must be a non-empty name",
+        "mac must be one of csma, tsch",
+        "time_unit must be one of ms"
+      ]
+    },
+    {
+      "name": "unknown keys",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat",
+            "colour": "red"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ],
+        "extra": 1
+      },
+      "problems": [
+        "unknown key 'extra'",
+        "metrics[0]: unknown key 'colour'"
+      ]
+    },
+    {
+      "name": "roles outside columns",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "clock",
+          "hops": "hops",
+          "gateway": "node"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "roles: unknown role 'gateway'",
+        "roles.time 'clock' is not in columns"
+      ]
+    },
+    {
+      "name": "missing node role",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "roles.node must name a column"
+      ]
+    },
+    {
+      "name": "duplicate column",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv",
+          "lat"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "columns names a column twice"
+      ]
+    },
+    {
+      "name": "empty columns",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "columns must be a non-empty list of names"
+      ]
+    },
+    {
+      "name": "metric reads an undeclared column",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "rssi",
+            "kind": "mean",
+            "column": "rssi"
+          }
+        ]
+      },
+      "problems": [
+        "metrics[3].column 'rssi' is not in columns"
+      ]
+    },
+    {
+      "name": "ratio without denominator",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "metrics[1]: a ratio_sum needs a denominator column"
+      ]
+    },
+    {
+      "name": "ratio over an undeclared denominator",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "time_on",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "problems": [
+        "metrics[1].denominator 'time_on' is not in columns"
+      ]
+    },
+    {
+      "name": "unknown kind, bad q and scale",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "p",
+            "kind": "percentile",
+            "column": "lat",
+            "q": 1.5,
+            "scale": "x"
+          }
+        ]
+      },
+      "problems": [
+        "metrics[3].kind 'percentile' is not a kind the evaluator knows",
+        "metrics[3].q must be a number in (0, 1]",
+        "metrics[3].scale must be a number"
+      ]
+    },
+    {
+      "name": "metric defined twice",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "latency",
+            "kind": "mean",
+            "column": "lat"
+          }
+        ]
+      },
+      "problems": [
+        "metrics: 'latency' is defined twice"
+      ]
+    },
+    {
+      "name": "no metrics",
+      "manifest": {
+        "manifest_version": 1,
+        "contract": "demo/1",
+        "mac": "csma",
+        "roles": {
+          "node": "node",
+          "time": "t",
+          "hops": "hops"
+        },
+        "time_unit": "ms",
+        "columns": [
+          "node",
+          "t",
+          "hops",
+          "lat",
+          "energy",
+          "span",
+          "sent",
+          "recv"
+        ],
+        "metrics": []
+      },
+      "problems": [
+        "metrics must be a non-empty list"
+      ]
+    }
+  ],
+  "experiment_cases": [
+    {
+      "name": "one firmware",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": []
+    },
+    {
+      "name": "a compatible pair",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        },
+        "tsch": {
+          "name": "b",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "tsch",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": []
+    },
+    {
+      "name": "synthetic is not checked",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "f1"
+          }
+        ],
+        "simulation": {
+          "synthetic": {
+            "enabled": true
+          }
+        }
+      },
+      "conversion": null,
+      "repositories": {},
+      "problems": []
+    },
+    {
+      "name": "no firmware",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {},
+      "problems": [
+        "source_repository_options must map a MAC protocol to a firmware"
+      ]
+    },
+    {
+      "name": "repository not found",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": null
+      },
+      "problems": [
+        "source_repository_options.csma: the repository does not exist"
+      ]
+    },
+    {
+      "name": "no manifest",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "legacy"
+        }
+      },
+      "problems": [
+        "source_repository_options.csma: firmware 'legacy' cannot be chosen, it has no simlab-metrics.json"
+      ]
+    },
+    {
+      "name": "invalid manifest",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "broken",
+          "manifest_error": "simlab-metrics.json is not valid JSON"
+        }
+      },
+      "problems": [
+        "source_repository_options.csma: firmware 'broken' cannot be chosen, simlab-metrics.json is not valid JSON"
+      ]
+    },
+    {
+      "name": "unknown protocol key",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "ble": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "source_repository_options.ble: 'ble' is not a MAC protocol (csma, tsch)"
+      ]
+    },
+    {
+      "name": "firmware of the other MAC",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "tsch": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "source_repository_options.tsch: firmware 'a' is a csma firmware"
+      ]
+    },
+    {
+      "name": "different contracts",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        },
+        "tsch": {
+          "name": "b",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/2",
+            "mac": "tsch",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "source_repository_options.csma and .tsch follow different contracts ('demo/1' and 'demo/2'): their metrics are not the same quantities"
+      ]
+    },
+    {
+      "name": "same contract, drifted",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        },
+        "tsch": {
+          "name": "b",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "tsch",
+            "roles": {
+              "node": "node",
+              "time": "t"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv",
+              "rssi"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "source_repository_options.csma and .tsch print different columns: rssi",
+        "source_repository_options.csma and .tsch name their node, time or hops columns differently",
+        "source_repository_options.csma and .tsch declare different metrics"
+      ]
+    },
+    {
+      "name": "conversion reads an undeclared column",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "rssi",
+            "kind": "mean",
+            "column": "rssi"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "data_conversion_config.metrics[3] ('rssi') reads 'rssi', which the firmware of source_repository_options.csma does not print"
+      ]
+    },
+    {
+      "name": "a new metric over declared columns",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency_p99"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "latency_p99",
+            "kind": "quantile",
+            "column": "lat",
+            "q": 0.99
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": []
+    },
+    {
+      "name": "node and time columns are the firmware's",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "id",
+        "time_col": "root_time_now",
+        "hops_col": "depth",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "data_conversion_config.node_col is 'id', but the firmware of source_repository_options.csma names it 'node'",
+        "data_conversion_config.time_col is 'root_time_now', but the firmware of source_repository_options.csma names it 't'",
+        "data_conversion_config.hops_col is 'depth', but the firmware of source_repository_options.csma names it 'hops'"
+      ]
+    },
+    {
+      "name": "hops column the firmware does not print",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "data_conversion_config.hops_col is 'hops', but the firmware of source_repository_options.csma prints no hops"
+      ]
+    },
+    {
+      "name": "conversion with an unknown kind and a ratio without denominator",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "x",
+            "kind": "max",
+            "column": "lat"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "data_conversion_config.metrics[1]: a ratio_sum needs a denominator column",
+        "data_conversion_config.metrics[3].kind 'max' is not a kind the evaluator knows"
+      ]
+    },
+    {
+      "name": "conversion defines a metric twice",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "latency",
+            "goal": "min"
+          },
+          {
+            "metric_name": "throughput",
+            "goal": "max"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          },
+          {
+            "name": "latency",
+            "kind": "mean",
+            "column": "lat"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "data_conversion_config.metrics: 'latency' is defined twice"
+      ]
+    },
+    {
+      "name": "objective outside the conversion",
+      "parameters": {
+        "objectives": [
+          {
+            "metric_name": "lifetime"
+          }
+        ]
+      },
+      "conversion": {
+        "node_col": "node",
+        "time_col": "t",
+        "hops_col": "hops",
+        "metrics": [
+          {
+            "name": "latency",
+            "kind": "median",
+            "column": "lat"
+          },
+          {
+            "name": "power",
+            "kind": "ratio_sum",
+            "column": "energy",
+            "denominator": "span",
+            "scale": 1000
+          },
+          {
+            "name": "throughput",
+            "kind": "sum_max",
+            "column": "recv"
+          }
+        ]
+      },
+      "repositories": {
+        "csma": {
+          "name": "a",
+          "manifest": {
+            "manifest_version": 1,
+            "contract": "demo/1",
+            "mac": "csma",
+            "roles": {
+              "node": "node",
+              "time": "t",
+              "hops": "hops"
+            },
+            "time_unit": "ms",
+            "columns": [
+              "node",
+              "t",
+              "hops",
+              "lat",
+              "energy",
+              "span",
+              "sent",
+              "recv"
+            ],
+            "metrics": [
+              {
+                "name": "latency",
+                "kind": "median",
+                "column": "lat"
+              },
+              {
+                "name": "power",
+                "kind": "ratio_sum",
+                "column": "energy",
+                "denominator": "span",
+                "scale": 1000
+              },
+              {
+                "name": "throughput",
+                "kind": "sum_max",
+                "column": "recv"
+              }
+            ]
+          }
+        }
+      },
+      "problems": [
+        "parameters.objectives[0]: no metric 'lifetime' in data_conversion_config"
+      ]
+    }
+  ]
+}
