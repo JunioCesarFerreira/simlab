@@ -107,6 +107,7 @@ def test_a_start_that_failed_is_stopped(monkeypatch):
     strategy = MagicMock()
     strategy.start.side_effect = RuntimeError("after its watchers had started")
     monkeypatch.setattr(engine, "capture_firmware_snapshot", lambda *_: None)
+    monkeypatch.setattr(engine, "firmware_problems", lambda _doc: [])
     monkeypatch.setattr(engine, "select_strategy", lambda _doc: strategy)
 
     exp_id = ObjectId()

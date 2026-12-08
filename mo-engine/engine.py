@@ -5,6 +5,7 @@ project_path = os.path.abspath(os.path.join(os.getcwd(), ".."))
 if project_path not in sys.path:
     sys.path.insert(0, project_path)
 
+from pylib import firmware_contract
 from pylib.db import create_mongo_repository_factory, EnumStatus
 from pylib.firmware_snapshot import capture_firmware_snapshot
 from pylib.telemetry import start_runtime_metrics_watcher
@@ -79,9 +80,49 @@ def _record_start_failure(exp_id: str, error: BaseException) -> None:
     })
 
 
-def process_experiment(exp_doc: dict) -> bool:
+def firmware_problems(exp_doc: dict) -> list[str]:
+    """Why the experiment's firmware cannot give what it asks, read now.
+
+    The API checked this when the experiment was created, but repositories
+    stay editable: a manifest removed or changed since, or an experiment run
+    again long after, would otherwise cost a generation of NaN objectives.
+    """
+    options = exp_doc.get("source_repository_options") or {}
+    repositories = {
+        str(key): mongo.source_repo.get_by_id(str(repo_id)) if repo_id else None
+        for key, repo_id in options.items()
+    }
+    return firmware_contract.experiment_problems(
+        exp_doc.get("parameters"), exp_doc.get("data_conversion_config"), repositories)
+
+
+def _refuse_start(exp_id: str, problems: list[str]) -> None:
+    log.error("Experiment %s refused: %s", exp_id, "; ".join(problems))
+    mongo.experiment_repo.update_unless_cancelled(exp_id, {
+        "status": EnumStatus.ERROR,
+        "system_message": "The firmware cannot run this experiment: " + "; ".join(problems),
+        "end_time": utc_now(),
+    })
+
+
+def process_experiment(exp_doc: dict, check_firmware: bool = True) -> bool:
+    """Start (or resume) the experiment's strategy.
+
+    ``check_firmware`` is False only on a resume: that run was checked when it
+    started, or started before the manifests existed, and refusing it now
+    would abandon it halfway.
+    """
     exp_id = str(exp_doc["_id"])
     log.info(f"Processing experiment id: {exp_id}")
+    if check_firmware:
+        try:
+            problems = firmware_problems(exp_doc)
+        except Exception as error:
+            log.exception("Could not check the firmware of experiment %s", exp_id)
+            problems = [f"the firmware could not be checked: {type(error).__name__}: {error}"]
+        if problems:
+            _refuse_start(exp_id, problems)
+            return False
     # Freeze the firmware before any simulation is queued: source repositories
     # stay editable, so this copy is the only evidence of what actually ran.
     # Best-effort by design — it records its own failures and never raises.
@@ -128,7 +169,7 @@ def resume_experiment(exp_doc: dict) -> None:
     if not mongo.experiment_repo.claim_resume(exp_id):
         log.info("Experiment %s is no longer running; not resuming it", exp_id)
         return
-    process_experiment(exp_doc)
+    process_experiment(exp_doc, check_firmware=False)
 
 
 def run_pending_experiment(change: dict):

@@ -118,6 +118,8 @@ def engine(monkeypatch):
     monkeypatch.setattr(module, "Thread", _InlineThread)
     monkeypatch.setattr(module, "start_runtime_metrics_watcher", lambda _mongo: None)
     monkeypatch.setattr(module, "capture_firmware_snapshot", lambda *_: None)
+    # The firmware check has its own tests (test_engine_firmware.py).
+    monkeypatch.setattr(module, "firmware_problems", lambda _doc: [])
 
     def sleep(_seconds):
         raise Booted
