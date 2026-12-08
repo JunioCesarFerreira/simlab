@@ -16,7 +16,7 @@ import pytest
 from bson import ObjectId
 
 from pylib.db.models.enums import EnumStatus
-from pylib.db.repositories.generation import GenerationRepository
+from pylib.db.repositories.generation import GenerationRepository, latest_per_seed
 
 GEN_ID = ObjectId("507f1f77bcf86cd799450001")
 
@@ -670,6 +670,40 @@ class TestOneResultPerSeedInTheAggregation:
 
         assert means["ind-a"]["latency"] == 15.0
 
+    def test_a_seed_stored_as_text_is_still_that_seed(self, repo_and_sims):
+        """The completeness record counts ``int(seed)``, so ``"2"`` and ``2``
+        are one seed there. Keyed by the raw value, the aggregation counted
+        them as two and weighed seed 2 twice in the mean."""
+        from datetime import datetime, timezone
+
+        early = datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc)
+        late = datetime(2026, 10, 16, 11, 0, tzinfo=timezone.utc)
+        means = self._mean(repo_and_sims, [
+            {"individual_id": "ind-a", "random_seed": 2,
+             "network_metrics": {"latency": 99.0}, "end_time": early},
+            {"individual_id": "ind-a", "random_seed": "2",
+             "network_metrics": {"latency": 20.0}, "end_time": late},
+            {"individual_id": "ind-a", "random_seed": 3,
+             "network_metrics": {"latency": 10.0}, "end_time": early},
+        ])
+
+        assert means["ind-a"]["latency"] == 15.0
+
+    def test_a_document_without_a_seed_never_takes_a_seeds_place(self, repo_and_sims):
+        """A legacy document used to be keyed by ``id(document)``. A seed with
+        that value landed on the same key, and the later of the two replaced
+        the other: a result dropped with nothing saying so."""
+        from datetime import datetime, timezone
+
+        legacy = {"individual_id": "ind-a", "network_metrics": {"latency": 10.0}}
+        seeded = {"individual_id": "ind-a", "random_seed": id(legacy),
+                  "network_metrics": {"latency": 20.0},
+                  "end_time": datetime(2026, 10, 16, 11, 0, tzinfo=timezone.utc)}
+
+        means = self._mean(repo_and_sims, [legacy, seeded])
+
+        assert means["ind-a"]["latency"] == 15.0
+
     def test_each_metric_uses_its_own_aggregator(self, repo_and_sims):
         repo, sims, _ = repo_and_sims
         sims.find.return_value = [
@@ -685,6 +719,35 @@ class TestOneResultPerSeedInTheAggregation:
 
         # Worst case for each goal; energy, not named, is the mean.
         assert result["ind-a"] == {"latency": 40.0, "throughput": 3.0, "energy": 3.0}
+
+
+class TestLatestPerSeed:
+    """The rule itself, which the seed study reads its runs with too.
+
+    Tested apart from the aggregation because the seed study endpoint calls
+    it directly: a regression here changes the matrix of a study, not only
+    an objective vector.
+    """
+
+    def test_one_document_per_individual_and_seed_and_every_legacy_one(self):
+        from datetime import datetime, timezone
+
+        early = datetime(2026, 10, 16, 10, 0, tzinfo=timezone.utc)
+        late = datetime(2026, 10, 16, 11, 0, tzinfo=timezone.utc)
+        legacy_a = {"individual_id": "ind-a"}
+        legacy_b = {"individual_id": "ind-a"}
+        on_its_key = {"individual_id": "ind-a", "random_seed": id(legacy_a),
+                      "end_time": late}
+        repeated_early = {"individual_id": "ind-a", "random_seed": 7, "end_time": early}
+        repeated_late = {"individual_id": "ind-a", "random_seed": 7.0, "end_time": late}
+        other_individual = {"individual_id": "ind-b", "random_seed": 7, "end_time": early}
+
+        kept = latest_per_seed([legacy_a, legacy_b, on_its_key, repeated_early,
+                                repeated_late, other_individual])
+
+        kept_ids = {id(doc) for doc in kept}
+        assert kept_ids == {id(legacy_a), id(legacy_b), id(on_its_key),
+                            id(repeated_late), id(other_individual)}
 
 
 class TestTheRecordNamesItsOwnHole:
