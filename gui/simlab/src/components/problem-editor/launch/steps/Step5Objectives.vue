@@ -1,9 +1,9 @@
 <template>
   <div class="step">
     <p class="hint">
-      Define the metrics the algorithm must optimize. Each objective maps to a metric calculated
-      from the simulation logs (configured in the next step); its value for an individual is that
-      metric combined across the seeds with the function chosen under <em>Across seeds</em>.
+      Define the metrics the algorithm must optimize. Each objective is one of the metrics of the
+      data conversion (previous step), so one the firmware can give; its value for an individual is
+      that metric combined across the seeds with the function chosen under <em>Across seeds</em>.
     </p>
 
     <div class="objectives-list">
@@ -18,16 +18,19 @@
       <div v-for="(obj, i) in modelValue" :key="i" class="obj-item">
         <div class="obj-row">
           <div class="obj-index">{{ i + 1 }}</div>
-          <input
+          <select
             :value="obj.metric_name"
-            type="text"
-            placeholder="e.g. energy, coverage, latency"
-            list="metric-suggestions"
             class="obj-name"
             :aria-label="`Objective ${i + 1} metric`"
-            :class="{ invalid: showValidation && !obj.metric_name.trim() }"
-            @input="updateObj(i, 'metric_name', ($event.target as HTMLInputElement).value)"
-          />
+            :class="{ invalid: (showValidation && !obj.metric_name) || unknown(obj.metric_name) }"
+            @change="updateObj(i, 'metric_name', ($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">Select metric…</option>
+            <option v-if="unknown(obj.metric_name)" :value="obj.metric_name">
+              {{ obj.metric_name }} (not in the conversion)
+            </option>
+            <option v-for="name in metricNames" :key="name" :value="name">{{ name }}</option>
+          </select>
           <select
             :value="obj.goal"
             class="obj-goal"
@@ -74,23 +77,14 @@
       </div>
     </div>
 
-    <datalist id="metric-suggestions">
-      <option value="energy" />
-      <option value="power_mw" />
-      <option value="latency" />
-      <option value="latency_p95" />
-      <option value="throughput" />
-      <option value="delivery_ratio" />
-      <option value="node_coverage" />
-      <option value="coverage" />
-      <option value="packet_loss" />
-      <option value="lifetime" />
-    </datalist>
-
     <button class="add-btn" @click="add">+ Add objective</button>
 
     <span v-if="showValidation && hasEmpty" class="err">
-      All objectives must have a metric name.
+      Every objective needs a metric.
+    </span>
+    <span v-if="unknownNames.length" class="err">
+      {{ unknownNames.join(', ') }}: not a metric of the data conversion, so it would be NaN in
+      every simulation.
     </span>
     <span v-if="conflicts.length" class="err">
       {{ conflicts.join(', ') }}: one metric cannot be combined across seeds in two ways.
@@ -113,10 +107,21 @@ import {
   trimmedPerSide,
 } from '../../../../lib/seedAggregator'
 
-const props = defineProps<{ modelValue: ObjectiveItem[]; seedsCount: number; showValidation: boolean }>()
+const props = defineProps<{
+  modelValue: ObjectiveItem[]
+  /** The metrics of the data conversion: the only names an objective can take. */
+  metricNames: string[]
+  seedsCount: number
+  showValidation: boolean
+}>()
 const emit = defineEmits<{ 'update:modelValue': [v: ObjectiveItem[]] }>()
 
 const hasEmpty = computed(() => props.modelValue.some(o => !o.metric_name.trim()))
+const unknownNames = computed(() => props.modelValue.map(o => o.metric_name).filter(unknown))
+
+function unknown(name: string): boolean {
+  return !!name && !props.metricNames.includes(name)
+}
 const conflicts = computed(() => conflictingAggregatorMetrics(props.modelValue))
 
 function hintOf(kind: SeedAggregatorKind): string {

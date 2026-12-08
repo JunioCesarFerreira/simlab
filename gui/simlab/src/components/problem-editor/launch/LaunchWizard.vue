@@ -43,16 +43,29 @@
             :objectives-count="form.objectives.length"
             :repositories="repositories"
             :repositories-loading="repositoriesLoading"
+            :firmware-issues="firmwareIssues"
             :show-validation="showValidation"
           />
           <Step3Simulation v-else-if="currentStep === 3" v-model="form.simulation" :show-validation="showValidation" />
-          <Step4Objectives
+          <Step4DataConversion
             v-else-if="currentStep === 4"
-            v-model="form.objectives"
-            :seeds-count="form.simulation.randomSeeds.length"
+            v-model="form.dataConversion"
+            :manifest="leadManifest"
+            :problems="conversionIssues"
             :show-validation="showValidation"
           />
-          <Step5DataConversion v-else-if="currentStep === 5" v-model="form.dataConversion" :show-validation="showValidation" />
+          <template v-else-if="currentStep === 5">
+            <p v-if="droppedObjectives.length" class="notice">
+              Removed {{ droppedObjectives.join(', ') }}: the chosen firmware does not give
+              {{ droppedObjectives.length === 1 ? 'it' : 'them' }}.
+            </p>
+            <Step5Objectives
+              v-model="form.objectives"
+              :metric-names="metricNames"
+              :seeds-count="form.simulation.randomSeeds.length"
+              :show-validation="showValidation"
+            />
+          </template>
         </div>
 
         <!-- Footer -->
@@ -107,11 +120,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useProblemStore } from '../../../app/stores/problemStore'
 import { capabilitiesFor, defaultExtraParams } from '../../../lib/problemCapabilities'
+import {
+  conversionProblems,
+  experimentProblems,
+  firmwareProblems,
+  manifestConversion,
+  objectiveProblems,
+  objectivesFor,
+  preferredFirmware,
+  repositoriesByKey,
+} from '../../../lib/firmwareContract'
 import { exportProblem } from '../../../services/exportProblemJson'
-import { defaultDataConversion } from '../../../services/defaultDataConversion'
 import { isMetricItemComplete } from '../../../services/metricKinds'
 import {
   DEFAULT_SEED_AGGREGATOR,
@@ -120,15 +142,17 @@ import {
 } from '../../../lib/seedAggregator'
 import { createExperiment } from '../../../api/experiments'
 import { getAllRepositories } from '../../../api/repositories'
-import type { DataConversionConfigDto, JsonObject, ObjectiveItem, SourceRepositoryDto } from '../../../types/simlab'
+import type {
+  DataConversionConfigDto, FirmwareManifest, JsonObject, ObjectiveItem, SourceRepositoryDto,
+} from '../../../types/simlab'
 
 import Step1Problem from './steps/Step1Problem.vue'
 import Step2Experiment from './steps/Step2Experiment.vue'
 import type { Step2Value } from './steps/Step2Experiment.vue'
 import Step3Simulation from './steps/Step3Simulation.vue'
 import type { Step3Value } from './steps/Step3Simulation.vue'
-import Step4Objectives from './steps/Step4Objectives.vue'
-import Step5DataConversion from './steps/Step5DataConversion.vue'
+import Step4DataConversion from './steps/Step4DataConversion.vue'
+import Step5Objectives from './steps/Step5Objectives.vue'
 
 const emit = defineEmits<{
   close: []
@@ -142,10 +166,10 @@ const STEP_LABELS = [
   'Review the problem defined in the editor',
   'Configure the experiment, repository and algorithm',
   'Configure simulation parameters',
-  'Define optimization objectives',
   'Configure data conversion',
+  'Define optimization objectives',
 ]
-const STEP_SHORT = ['Problem', 'Experiment', 'Simulation', 'Objectives', 'Data']
+const STEP_SHORT = ['Problem', 'Experiment', 'Simulation', 'Data', 'Objectives']
 
 const currentStep = ref(1)
 const showValidation = ref(false)
@@ -161,8 +185,13 @@ onMounted(async () => {
   repositoriesLoading.value = true
   try {
     repositories.value = await getAllRepositories()
+    // The newest firmware with a manifest for the chromosome's MAC, if any.
+    const first = form.experiment.sourceOptions[0]
+    if (first && !first.repoId) {
+      first.repoId = preferredFirmware(repositories.value, first.protocol)?.id ?? ''
+    }
   } catch {
-    // Non-fatal: user can still type a repo ID manually if select is empty
+    // Non-fatal: the step shows that no firmware can be chosen
   } finally {
     repositoriesLoading.value = false
   }
@@ -177,6 +206,15 @@ const initName = `Performing optimization with NSGA-III on ${problemStore.draft.
 
 // GA knobs this problem actually consumes (see lib/problemCapabilities.ts)
 const problemCaps = capabilitiesFor(problemStore.draft.name)
+
+// Median one-way delay, mean power per reporting node, reports delivered
+// (docs/markdown/FIRMWARE_METRICS.md, "Comparing CSMA and TSCH"). Only those
+// the chosen firmware declares are kept.
+const DEFAULT_OBJECTIVES: ObjectiveItem[] = [
+  { metric_name: 'latency',    goal: 'min', aggregator: DEFAULT_SEED_AGGREGATOR },
+  { metric_name: 'power_mw',   goal: 'min', aggregator: DEFAULT_SEED_AGGREGATOR },
+  { metric_name: 'throughput', goal: 'max', aggregator: DEFAULT_SEED_AGGREGATOR },
+]
 
 // Defaults from post-nsga3-experiment-p2.json
 const form = reactive<{
@@ -204,15 +242,48 @@ const form = reactive<{
     duration: 180,
     randomSeeds: [336157, 667370, 35239, 873465, 987654, 123456, 493499, 5343],
   },
-  objectives: [
-    // Median one-way delay, mean power per reporting node, reports delivered
-    // (docs/markdown/FIRMWARE_METRICS.md, "Comparing CSMA and TSCH").
-    { metric_name: 'latency',    goal: 'min', aggregator: DEFAULT_SEED_AGGREGATOR },
-    { metric_name: 'power_mw',   goal: 'min', aggregator: DEFAULT_SEED_AGGREGATOR },
-    { metric_name: 'throughput', goal: 'max', aggregator: DEFAULT_SEED_AGGREGATOR },
-  ],
-  dataConversion: defaultDataConversion(),
+  objectives: DEFAULT_OBJECTIVES.map(o => ({ ...o })),
+  // Filled from the chosen firmware's manifest (see the watch below).
+  dataConversion: { node_col: '', time_col: '', metrics: [] },
 })
+
+// ── The firmware decides what can be measured ────────────────────────────────
+
+const sourceOptionMap = computed((): Record<string, string> => Object.fromEntries(
+  form.experiment.sourceOptions.filter(o => o.protocol && o.repoId).map(o => [o.protocol, o.repoId]),
+))
+const chosenRepositories = computed(() => repositoriesByKey(sourceOptionMap.value, repositories.value))
+const firmwareIssues = computed(() => firmwareProblems(chosenRepositories.value)[0])
+
+/** The first row's firmware: the conversion starts from its manifest. */
+const leadManifest = computed((): FirmwareManifest | null => {
+  const id = form.experiment.sourceOptions[0]?.repoId
+  return repositories.value.find(r => r.id === id)?.manifest ?? null
+})
+const leadKey = computed(() => form.experiment.sourceOptions[0]?.protocol ?? 'csma')
+
+const conversionIssues = computed(() => leadManifest.value
+  ? conversionProblems(form.dataConversion, { [leadKey.value]: leadManifest.value })
+  : [])
+const metricNames = computed(() => form.dataConversion.metrics.map(m => m.name).filter(Boolean))
+const droppedObjectives = ref<string[]>([])
+
+// A firmware that declares other metrics replaces the conversion, and the
+// objectives it cannot give are dropped (the defaults it can give take their
+// place when none is left). Choosing another firmware of the same
+// declaration keeps what was edited.
+watch(
+  () => leadManifest.value
+    ? JSON.stringify([leadManifest.value.contract, leadManifest.value.roles, leadManifest.value.metrics])
+    : null,
+  (identity, previous) => {
+    if (!identity || identity === previous || !leadManifest.value) return
+    form.dataConversion = manifestConversion(leadManifest.value)
+    const next = objectivesFor(form.objectives, form.dataConversion, DEFAULT_OBJECTIVES)
+    form.objectives = next.objectives
+    droppedObjectives.value = next.dropped
+  },
+)
 
 const canProceed = computed((): boolean => {
   switch (currentStep.value) {
@@ -222,18 +293,21 @@ const canProceed = computed((): boolean => {
       form.experiment.populationSize >= 2 &&
       form.experiment.numberOfGenerations >= 1 &&
       form.experiment.sourceOptions.length > 0 &&
-      form.experiment.sourceOptions.every(o => o.protocol.trim().length > 0 && o.repoId.trim().length > 0)
+      form.experiment.sourceOptions.every(o => o.protocol.trim().length > 0 && o.repoId.trim().length > 0) &&
+      firmwareIssues.value.length === 0
     )
     case 3: return form.simulation.randomSeeds.length > 0 && form.simulation.duration >= 1
     case 4: return (
-      form.objectives.length > 0 &&
-      form.objectives.every(o => o.metric_name.trim().length > 0 && isValidSeedAggregator(o.aggregator)) &&
-      conflictingAggregatorMetrics(form.objectives).length === 0
+      leadManifest.value !== null &&
+      form.dataConversion.metrics.length > 0 &&
+      form.dataConversion.metrics.every(isMetricItemComplete) &&
+      conversionIssues.value.length === 0
     )
     case 5: return (
-      form.dataConversion.node_col.trim().length > 0 &&
-      form.dataConversion.time_col.trim().length > 0 &&
-      form.dataConversion.metrics.every(isMetricItemComplete)
+      form.objectives.length > 0 &&
+      form.objectives.every(o => o.metric_name.trim().length > 0 && isValidSeedAggregator(o.aggregator)) &&
+      conflictingAggregatorMetrics(form.objectives).length === 0 &&
+      objectiveProblems(form.objectives, form.dataConversion).length === 0
     )
     default: return false
   }
@@ -271,9 +345,14 @@ async function submit() {
   }
 
   // Build source_repository_options from the user's mappings
-  const sourceRepoOpts: Record<string, string> = {}
-  for (const { protocol, repoId } of form.experiment.sourceOptions) {
-    if (protocol && repoId) sourceRepoOpts[protocol] = repoId
+  const sourceRepoOpts: Record<string, string> = { ...sourceOptionMap.value }
+
+  // The API applies the same rules; refusing here names them before a round trip.
+  const problems = experimentProblems(
+    { objectives: form.objectives }, form.dataConversion, chosenRepositories.value)
+  if (problems.length) {
+    submitError.value = problems.join('; ')
+    return
   }
 
   submitting.value = true
@@ -470,4 +549,9 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .confirm-msg {
   font-size: 13px; font-weight: 500; color: #b45309;
 }
+.notice {
+  font-size: 12px; color: #b45309; background: #fef3c7; border: 1px solid #fde68a;
+  border-radius: var(--radius-sm); padding: 6px 10px; margin: 0 0 12px;
+}
+html.dark .notice { color: #f9e2af; background: transparent; border-color: #f9e2af; }
 </style>

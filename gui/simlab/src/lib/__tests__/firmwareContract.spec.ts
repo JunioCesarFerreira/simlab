@@ -6,11 +6,12 @@ import {
   manifestConversion,
   manifestProblems,
   metricColumns,
+  objectivesFor,
   preferredFirmware,
   repositoriesByKey,
   type RepositoryLike,
 } from "../firmwareContract";
-import type { FirmwareManifest, SourceRepositoryDto } from "../../types/simlab";
+import type { FirmwareManifest, ObjectiveItem, SourceRepositoryDto } from "../../types/simlab";
 // The Python rules run the same file (pylib/tests/test_firmware_contract.py):
 // the wizard must give the operator the reasons the API would.
 import CASES from "../../../../../pylib/tests/fixtures/firmware_contract_cases.json";
@@ -106,4 +107,30 @@ describe("the shipped manifests", () => {
 it("a ratio reads its denominator too", () => {
   expect(metricColumns({ kind: "ratio_sum", column: "e", denominator: "t" })).toEqual(["e", "t"]);
   expect(metricColumns({ kind: "mean", column: "e", denominator: "t" })).toEqual(["e"]);
+});
+
+describe("objectives when the firmware changes", () => {
+  const DEFAULTS: ObjectiveItem[] = [
+    { metric_name: "latency", goal: "min", aggregator: "mean" },
+    { metric_name: "power_mw", goal: "min", aggregator: "mean" },
+    { metric_name: "throughput", goal: "max", aggregator: "mean" },
+  ];
+  const v1 = manifestConversion(manifestOf("rpl-udp-csma"));
+
+  it("keeps those the new conversion gives and names the others", () => {
+    const { objectives, dropped } = objectivesFor(DEFAULTS, v1, DEFAULTS);
+    expect(objectives.map((o) => o.metric_name)).toEqual(["latency", "throughput"]);
+    expect(dropped).toEqual(["power_mw"]);
+  });
+
+  it("falls back to the defaults it gives when none is left", () => {
+    const { objectives } = objectivesFor([{ metric_name: "power_mw", goal: "min" }], v1, DEFAULTS);
+    expect(objectives.map((o) => o.metric_name)).toEqual(["latency", "throughput"]);
+  });
+
+  it("leaves one empty objective when not even a default is given", () => {
+    const { objectives } = objectivesFor(DEFAULTS, { node_col: "n", time_col: "t", metrics: [] }, DEFAULTS);
+    expect(objectives).toHaveLength(1);
+    expect(objectives[0]!.metric_name).toBe("");
+  });
 });

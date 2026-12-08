@@ -17,6 +17,7 @@ import type {
   DataConversionConfigDto,
   FirmwareManifest,
   MetricItem,
+  ObjectiveItem,
   SourceRepositoryDto,
 } from "../types/simlab";
 
@@ -406,6 +407,26 @@ export function preferredFirmware(
   };
   return [...choosableFor(repositories, mac)]
     .sort((a, b) => version(b) - version(a) || a.name.localeCompare(b.name))[0];
+}
+
+/**
+ * The objectives that survive a change of conversion, and those dropped.
+ *
+ * An objective the new conversion does not produce would be NaN in every
+ * run. When none survives, the defaults the conversion can give take their
+ * place, and failing those, one empty objective for the operator to fill.
+ */
+export function objectivesFor(
+  objectives: ObjectiveItem[],
+  conversion: DataConversionConfigDto,
+  defaults: ObjectiveItem[],
+): { objectives: ObjectiveItem[]; dropped: string[] } {
+  const names = new Set(conversion.metrics.map((m) => m.name));
+  const kept = objectives.filter((o) => !o.metric_name || names.has(o.metric_name));
+  const dropped = objectives.filter((o) => o.metric_name && !names.has(o.metric_name)).map((o) => o.metric_name);
+  let next = kept.length ? kept : defaults.filter((o) => names.has(o.metric_name)).map((o) => ({ ...o }));
+  if (!next.length) next = [{ ...(defaults[0] ?? { goal: "min" }), metric_name: "" } as ObjectiveItem];
+  return { objectives: next, dropped };
 }
 
 /** Repositories mapped by option key, as the rules read them. */

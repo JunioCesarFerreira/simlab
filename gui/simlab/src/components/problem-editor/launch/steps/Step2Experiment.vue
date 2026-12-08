@@ -42,9 +42,16 @@
     <div class="section-divider">Source repository options <span class="required">*</span></div>
 
     <p class="hint">
-      Map each MAC protocol to a source repository (firmware). The engine uses this to build and
-      run simulations. If only one mapping is provided, the algorithm will use it regardless of the
-      chromosome's MAC protocol.
+      Map each MAC protocol to a firmware. The engine uses this to build and run simulations. If only
+      one mapping is provided, the algorithm will use it regardless of the chromosome's MAC protocol.
+      Only firmware whose manifest (<code>simlab-metrics.json</code>) declares that MAC is offered, and
+      a second firmware must follow the contract of the first: the objectives are read from both logs
+      by one data conversion.
+    </p>
+    <p v-if="hiddenCount > 0" class="hint hint-warn">
+      {{ hiddenCount }} repositor{{ hiddenCount === 1 ? 'y is' : 'ies are' }} not offered: without a
+      valid manifest SimLab cannot tell which metrics {{ hiddenCount === 1 ? 'it gives' : 'they give' }}.
+      See <RouterLink to="/sources">Source repositories</RouterLink>.
     </p>
 
     <div class="repo-list">
@@ -68,12 +75,15 @@
             :class="{ invalid: showValidation && !opt.repoId }"
             @change="updateSourceOpt(i, 'repoId', ($event.target as HTMLSelectElement).value)"
           >
-            <option value="">Select repository…</option>
-            <option v-for="r in repositories" :key="r.id" :value="r.id">
-              {{ r.name }}
-              <template v-if="r.description"> — {{ r.description }}</template>
+            <option value="">{{ optionsFor(i).length ? 'Select firmware…' : 'No firmware for this protocol' }}</option>
+            <option v-for="r in optionsFor(i)" :key="r.id" :value="r.id">
+              {{ r.name }} · {{ r.manifest?.contract }}
             </option>
           </select>
+          <span v-if="manifestOf(opt.repoId)" class="hint-small">
+            {{ manifestOf(opt.repoId)?.metrics.length }} metrics declared · contract
+            <code>{{ manifestOf(opt.repoId)?.contract }}</code>
+          </span>
           <span v-if="showValidation && !opt.repoId" class="err">Required.</span>
         </div>
 
@@ -87,6 +97,10 @@
     </div>
 
     <button class="add-repo-btn" @click="addSourceOpt">+ Add protocol mapping</button>
+
+    <ul v-if="firmwareIssues.length && modelValue.sourceOptions.every(o => o.repoId)" class="issues">
+      <li v-for="issue in firmwareIssues" :key="issue" class="err">{{ issue }}</li>
+    </ul>
 
     <!-- Algorithm Hyperparameters -->
     <div class="section-divider">Algorithm hyperparameters</div>
@@ -280,8 +294,10 @@
 
 <script setup lang="ts">
 import { reactive, computed } from 'vue'
-import type { SourceRepositoryDto } from '../../../../types/simlab'
+import { RouterLink } from 'vue-router'
+import type { FirmwareManifest, SourceRepositoryDto } from '../../../../types/simlab'
 import { capabilitiesFor } from '../../../../lib/problemCapabilities'
+import { choosableFor, isChoosable, preferredFirmware } from '../../../../lib/firmwareContract'
 import {
   referencePointCount,
   suggestedDivisions,
@@ -329,6 +345,8 @@ const props = defineProps<{
   objectivesCount: number
   repositories: SourceRepositoryDto[]
   repositoriesLoading: boolean
+  /** Why the chosen firmware cannot run this experiment (lib/firmwareContract.ts). */
+  firmwareIssues: string[]
   showValidation: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [v: Step2Value] }>()
@@ -373,10 +391,46 @@ function updateExtra(key: string, raw: string) {
   emit('update:modelValue', { ...props.modelValue, extraParams })
 }
 
+const hiddenCount = computed(() => props.repositories.filter(r => !isChoosable(r)).length)
+
+function manifestOf(repoId: string): FirmwareManifest | null {
+  return props.repositories.find(r => r.id === repoId)?.manifest ?? null
+}
+
+/** The contract every row after the first must follow: the first row's. */
+function leadingContract(options: SourceOption[]): string | null {
+  return manifestOf(options[0]?.repoId ?? '')?.contract ?? null
+}
+
+/**
+ * The firmware a row may choose: a valid manifest of the row's MAC and, past
+ * the first row, the first row's contract. The first row is never restricted,
+ * so changing it never leaves the operator stuck.
+ */
+function optionsFor(i: number): SourceRepositoryDto[] {
+  const opt = props.modelValue.sourceOptions[i]
+  if (!opt) return []
+  const contract = i === 0 ? null : leadingContract(props.modelValue.sourceOptions)
+  return choosableFor(props.repositories, opt.protocol, contract)
+}
+
+/** Rows whose firmware no longer fits are re-filled with the newest that does, or left empty. */
+function settle(options: SourceOption[]): SourceOption[] {
+  const contract = leadingContract(options)
+  return options.map((o, idx) => {
+    const allowed = choosableFor(props.repositories, o.protocol, idx === 0 ? null : contract)
+    if (allowed.some(r => r.id === o.repoId)) return o
+    const pick = idx === 0
+      ? preferredFirmware(props.repositories, o.protocol)
+      : allowed[0]
+    return { ...o, repoId: pick?.id ?? '' }
+  })
+}
+
 function updateSourceOpt(i: number, field: keyof SourceOption, value: string) {
-  const sourceOptions = props.modelValue.sourceOptions.map((o, idx) =>
+  const sourceOptions = settle(props.modelValue.sourceOptions.map((o, idx) =>
     idx === i ? { ...o, [field]: value } : o
-  )
+  ))
   emit('update:modelValue', { ...props.modelValue, sourceOptions })
 }
 
@@ -389,7 +443,7 @@ function removeSourceOpt(i: number) {
 function addSourceOpt() {
   const usedProtos = new Set(props.modelValue.sourceOptions.map(o => o.protocol))
   const next = usedProtos.has('csma') ? 'tsch' : 'csma'
-  const sourceOptions = [...props.modelValue.sourceOptions, { protocol: next, repoId: '' }]
+  const sourceOptions = settle([...props.modelValue.sourceOptions, { protocol: next, repoId: '' }])
   emit('update:modelValue', { ...props.modelValue, sourceOptions })
 }
 </script>
@@ -459,6 +513,9 @@ function addSourceOpt() {
   font-size: 12px; color: var(--color-text); cursor: pointer;
 }
 .add-repo-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+.hint-warn { color: #b45309; }
+html.dark .hint-warn { color: #f9e2af; }
+.issues { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 
 input, select {
   padding: 7px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
