@@ -20,7 +20,7 @@ from bson import ObjectId
 from bson import errors as bson_errors
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 
-from pylib import seed_study
+from pylib import firmware_contract, seed_study
 from pylib.db import MongoRepository
 from pylib.db.models.enums import EnumStatus
 from pylib.db.repositories.generation import latest_per_seed
@@ -126,7 +126,6 @@ def _panel(panel: Any, chromosomes: Any) -> tuple[dict[str, Any], Optional[list[
 def _objectives(value: Any, conversion: dict, synthetic: bool) -> list[dict]:
     if not isinstance(value, list) or not value or not all(isinstance(o, dict) for o in value):
         raise _refuse("objectives must be a non-empty list")
-    produced = {m.get("name") for m in conversion.get("metrics") or []}
     objectives: list[dict] = []
     for index, objective in enumerate(value):
         name = objective.get("metric_name")
@@ -134,10 +133,12 @@ def _objectives(value: Any, conversion: dict, synthetic: bool) -> list[dict]:
             raise _refuse(f"objectives[{index}].metric_name is required")
         if objective.get("goal") not in ("min", "max"):
             raise _refuse(f"objectives[{index}].goal must be 'min' or 'max'")
-        # A synthetic run writes the objectives by name and reads no log.
-        if not synthetic and name not in produced:
-            raise _refuse(f"objectives[{index}]: no metric '{name}' in data_conversion_config")
         objectives.append(dict(objective))
+    # A synthetic run writes the objectives by name and reads no log.
+    if not synthetic:
+        problems = firmware_contract.objective_problems(objectives, conversion, "objectives")
+        if problems:
+            raise _refuse(problems[0])
     try:
         objective_aggregators(objectives)
     except ValueError as error:

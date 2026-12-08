@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from bson import ObjectId
 
-from pylib import benchmarks, moo_metrics
+from pylib import benchmarks, firmware_contract, moo_metrics
 from pylib.batch_input import validate_batch_input
 from pylib.db import MongoRepository
 from pylib.db.models.enums import EnumStatus
@@ -89,6 +89,18 @@ def _validate_seed_aggregators(parameters: dict) -> None:
         raise HTTPException(status_code=422, detail=f"parameters.{e}")
 
 
+def _validate_objectives(experiment: dict) -> None:
+    # An objective the conversion does not produce is NaN in every run, and
+    # the engine would only notice once a whole generation had been simulated.
+    parameters = experiment["parameters"]
+    if firmware_contract.is_synthetic(parameters):
+        return
+    problems = firmware_contract.objective_problems(
+        parameters.get("objectives") or [], experiment.get("data_conversion_config"))
+    if problems:
+        raise HTTPException(status_code=422, detail="; ".join(problems))
+
+
 @router.post("/", response_model=str)
 def create_experiment(
     experiment: ExperimentDto,
@@ -98,6 +110,7 @@ def create_experiment(
     require_created_waiting(experiment.get("status"), "experiment")
     _settle_strategy_input(experiment["parameters"], experiment["source_repository_options"])
     _validate_seed_aggregators(experiment["parameters"])
+    _validate_objectives(experiment)
     try:
         doc = experiment_to_mongo(experiment)
         return str(factory.experiment_repo.insert(doc))

@@ -27,7 +27,10 @@ _VALID_PAYLOAD = {
         "objectives": [],
     },
     "source_repository_options": {},
-    "data_conversion_config": {"node_col": "node", "time_col": "time", "metrics": []},
+    "data_conversion_config": {"node_col": "node", "time_col": "time", "metrics": [
+        {"name": "latency", "kind": "median", "column": "latency"},
+        {"name": "throughput", "kind": "sum_max", "column": "server_received"},
+    ]},
     "pareto_front": None,
 }
 
@@ -122,6 +125,29 @@ class TestCreateExperiment:
         assert resp.status_code == 200
         doc = mock_factory.experiment_repo.insert.call_args.args[0]
         assert doc["data_conversion_config"]["metrics"] == metrics
+
+    def test_an_objective_the_conversion_does_not_produce_is_refused(self, client, mock_factory):
+        """It would be NaN in every run, and the engine would only find out
+        once a whole generation had been simulated."""
+        payload = {**_VALID_PAYLOAD, "parameters": {
+            **_VALID_PAYLOAD["parameters"],
+            "objectives": [{"metric_name": "latency", "goal": "min"},
+                           {"metric_name": "lifetime", "goal": "max"}],
+        }}
+        resp = client.post(f"{BASE}/", json=payload)
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == (
+            "parameters.objectives[1]: no metric 'lifetime' in data_conversion_config")
+        mock_factory.experiment_repo.insert.assert_not_called()
+
+    def test_a_synthetic_experiment_names_its_objectives_freely(self, client, mock_factory):
+        mock_factory.experiment_repo.insert.return_value = ObjectId(EXP_ID)
+        payload = {**_VALID_PAYLOAD, "parameters": {
+            **_VALID_PAYLOAD["parameters"],
+            "simulation": {"synthetic": {"enabled": True}},
+            "objectives": [{"metric_name": "f1", "goal": "min"}],
+        }}
+        assert client.post(f"{BASE}/", json=payload).status_code == 200
 
     _VALID = ["mean", "median", "min", "max", {"kind": "trimmed_mean", "trim": 0.2}]
     _INVALID = ["average", {"kind": "trimmed_mean", "trim": 0.5}, {"kind": "trimmed_mean", "trimm": 0.1}]
