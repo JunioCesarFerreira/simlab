@@ -99,16 +99,18 @@ src/
 │   ├── layout/          # Sidebar navigation, theme toggle
 │   ├── problem-editor/  # Canvas editor + 5-step launch wizard
 │   ├── scalability/     # USL benchmark form, result and charts
+│   ├── seed-study/      # Seed study form, result, metric charts and solutions
 │   ├── sources/         # Source file viewer
 │   └── synthetic-editor/ # Benchmark editor + 4-step launch wizard
 ├── composables/         # useEChart, useResizable, useExperimentViewState, useTheme, …
 ├── lib/                 # GA capabilities, NSGA-III helpers, seed aggregators,
-│                        # the measured set of the indicators, ECharts setup
+│                        # the firmware contract rules, the measured set of the
+│                        # indicators, ECharts setup
 ├── pages/               # One file per top-level route
-├── services/            # Import/export helpers, validators, the default data
-│                        # conversion, and the pure modules that mirror a
-│                        # decision the backend makes: resourceLevels, placement,
-│                        # completeness, secretEnvelope, metricKinds
+├── services/            # Import/export helpers, validators, and the pure modules
+│                        # that mirror a decision the backend makes:
+│                        # resourceLevels, placement, completeness,
+│                        # secretEnvelope, metricKinds, seedStudy
 ├── types/               # TypeScript types (simlab, problem, infra, scalability)
 ├── utils/               # Comparison indicators, non-dominated sort, export
 └── workers/             # Web Worker that computes Pareto ranks
@@ -128,6 +130,7 @@ src/
 | Infrastructure | `/infrastructure` | Hosts and their Cooja workers: register a machine, discover or hand-configure its containers, see which level of availability failed, take one in or out of the pool, and limit a physical machine |
 | Topology | `/topology` | The pool as a live graph: master-node, hosts, workers and the experiment each one runs |
 | Scalability | `/scalability` | Launch a USL benchmark and read its fit, for the pool and per physical machine |
+| Seed Study | `/seed-study` | How many seeds an instance needs, to report a value and to rank solutions ([SEED_STUDY.md](../../docs/markdown/SEED_STUDY.md)) |
 
 ---
 

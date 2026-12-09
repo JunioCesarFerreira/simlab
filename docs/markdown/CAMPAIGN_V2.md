@@ -3,7 +3,8 @@
 Status: **plan, nothing launched** (2026-11-18). Files and settings it names that
 come from this plan or from [PROVENANCE_GUIDE.md](PROVENANCE_GUIDE.md) do not exist
 yet (`experiments/campaign-v2/`, `scripts/build.sh`, `SIMLAB_REQUIRE_CLEAN_BUILD`,
-`provenance.*`, `runtime.*`), and neither does the `seed_study` strategy on `main`.
+`provenance.*`, `runtime.*`). The `seed_study` strategy is on `feature/dist-seed`,
+which reaches `main` together with `feature/firmware-manifest` (ready on 2026-12-09).
 C0 and CC create their [`batch`](../../mo-engine/lib/strategy/README.md#batch)
 experiments through the API; the GUI does not offer that strategy.
 
@@ -54,8 +55,8 @@ with nothing else on the pool.
 1. **One frozen release.** All campaigns run on one tagged commit, built and pinned as in
    `PROVENANCE_GUIDE.md`. That release includes:
    - the validity guards of 2026-11-18 (NaN, invalid fronts, MAC gene, evidence-based filter);
-   - the seed-study feature, which today exists only on `feature/dist-seed` (23 commits
-     ahead of `main`) and must be merged first.
+   - the seed-study feature (`feature/dist-seed`), which must be on `main` first; on
+     2026-12-09 it was ready to merge, together with `feature/firmware-manifest`.
 
    A code change during a campaign means a new tag. Runs on the old tag are either
    repeated or reported apart.

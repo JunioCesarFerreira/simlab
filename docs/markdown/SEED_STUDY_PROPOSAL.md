@@ -1,6 +1,12 @@
 # Seed Study — feature proposal
 
-**Status:** implemented as option B (section 12), manual at [SEED_STUDY.md](SEED_STUDY.md) · **Date:** 2026-10-30 · **Base:** `feature/dist-seed` (`0d3b53b`)
+**Status:** implemented as option B (section 12) · **Date:** 2026-10-30 · **Base:** `feature/dist-seed` (`0d3b53b`)
+
+> **A dated record, not the reference.** How the feature works today is in
+> [SEED_STUDY.md](SEED_STUDY.md). This document keeps the design and the evidence
+> it was built on, as of 2026-10-30: the measurements in section 4 used firmware
+> v1 and the mobility as it was before 2026-11-22, and section 11 says which of
+> its findings were fixed since. Nothing else here is updated.
 
 ## 1. Summary
 
@@ -59,7 +65,8 @@ Three consequences for the validity of the study:
   seeds; `s` and `s+1` share almost all of them, shifted by one mote. The presets `1,2,3` and `1..5` of
   the [wizard](../../gui/simlab/src/components/problem-editor/launch/steps/Step3Simulation.vue) fall in
   this case. The practical effect has not been measured yet (section 9, Phase 0): since `rand()` lives
-  in libc, the state may be global across motes, which I did not verify.
+  in libc, the state may be global across motes, which I did not verify. *(Answered by Phase 0,
+  section 9: the state is shared, and no resemblance was found.)*
 - **The semantics depend on the version.** The local `contiki-ng` (`6a35472a3`, May 2026) derives the
   seed by HKDF-SHA-256 and has no such truncation. Changing the image changes the meaning of a seed, so
   a study only holds for the image it ran on.
@@ -657,20 +664,20 @@ for the parser and the cost computation.
 
 ## 11. Out-of-scope findings
 
-Found during the analysis. **None was fixed**, and the proposal does not depend on fixing them:
-section 6.7 makes them visible.
+Found during the analysis. None was fixed by this feature, and the proposal does not depend on
+fixing them: section 6.7 makes them visible. The last column is their state on 2026-12-09.
 
-| Finding | Evidence | Impact |
-|---|---|---|
-| `n2r_latency` and `r2n_latency` with underflow | [root.c:157](../../firmware/rpl-udp-csma/root.c) and [node.c:219](../../firmware/rpl-udp-csma/node.c) subtract, unsigned, times from unsynchronised clocks. Maximum of 1.82e19, near 2⁶⁴; 88% of the means above 10⁶ in `n2r` and 81% in `r2n`. `rpl-udp-tsch` has the equivalent line in `n2r` | Invalid metrics. The boot delay, which comes from the seed, decides when underflow occurs, which explains the `n*` of 1,409 and the −0.95 correlation between the two per seed |
-| Three always-zero metrics | `bytes_tx`, `lpm_energy_mj`, `server_bytes_rx` in the 6,708 simulations | Carry no information |
-| `server_sent` reads the wrong column | [defaultDataConversion.ts:23](../../gui/simlab/src/services/defaultDataConversion.ts) points to `server_received`, and the CSV has its own `server_sent` column. Result identical to `throughput` | Misleading name; `latency` and `rtt_latency` are also the same column |
-| `convergence_time_ms` does not measure convergence in P1 | Median of 179.6 min in 180-min runs | With mobile nodes, it reflects the last parent change |
-| Wrong unit label | `duration` is in minutes (`replace_xml.py`), but `BenchmarkForm.vue` says "(s)" | Benchmark may have been configured with the wrong unit |
-| Draw with replacement | [simulation_seeds.py:18](../../mo-engine/lib/strategy/simulation_seeds.py) | Silent duplicates in large lists |
-| `random_seeds_count` ignored | `nsga2.py` and `nsga3.py` do not call `resolve_simulation_seeds` | Experiment receives `[123456]` without warning |
-| Presets with consecutive seeds | `Step3Simulation.vue`, presets `1,2,3` and `1..5` | See section 3 |
-| Strategies discard the resolved chromosome | [batch.py:614](../../mo-engine/lib/strategy/batch.py), [nsga2.py:1263](../../mo-engine/lib/strategy/nsga2.py), [nsga3.py:1276](../../mo-engine/lib/strategy/nsga3.py) and [random_search.py:821](../../mo-engine/lib/strategy/random_search.py). Only the USL fixed it for itself. In the database, 30 single-firmware experiments have 3,490 of 7,606 individuals (46%) with a MAC gene different from the firmware executed | Anyone analysing the MAC gene in those experiments reads a protocol that did not run. The metrics are not affected |
+| Finding | Evidence (2026-10-30) | Impact | State on 2026-12-09 |
+|---|---|---|---|
+| `n2r_latency` and `r2n_latency` with underflow | `root.c` and `node.c` of `rpl-udp-csma` subtract, unsigned, times from unsynchronised clocks. Maximum of 1.82e19, near 2⁶⁴; 88% of the means above 10⁶ in `n2r` and 81% in `r2n`. `rpl-udp-tsch` has the equivalent line in `n2r` | Invalid metrics. The boot delay, which comes from the seed, decides when underflow occurs, which explains the `n*` of 1,409 and the −0.95 correlation between the two per seed | Firmware v2 has no such columns; v1 is unchanged |
+| Three always-zero metrics | `bytes_tx`, `lpm_energy_mj`, `server_bytes_rx` in the 6,708 simulations | Carry no information | v2 counts the bytes; `lpm_energy_mj` stays 0, since Cooja never enters LPM ([FIRMWARE_METRICS.md](FIRMWARE_METRICS.md)) |
+| `server_sent` reads the wrong column | The default conversion pointed to `server_received`, and the CSV has its own `server_sent` column. Result identical to `throughput` | Misleading name; `latency` and `rtt_latency` are also the same column | Fixed in v1's manifest ([FIRMWARE_MANIFEST.md](FIRMWARE_MANIFEST.md)) |
+| `convergence_time_ms` does not measure convergence in P1 | Median of 179.6 min in 180-min runs | With mobile nodes, it reflects the last parent change | Open |
+| Wrong unit label | `duration` is in minutes (`replace_xml.py`), but `BenchmarkForm.vue` says "(s)" | Benchmark may have been configured with the wrong unit | Fixed (`c936719`) |
+| Draw with replacement | [simulation_seeds.py](../../mo-engine/lib/strategy/simulation_seeds.py) | Silent duplicates in large lists | Open |
+| `random_seeds_count` ignored | `nsga2.py` and `nsga3.py` do not call `resolve_simulation_seeds` | Experiment receives `[123456]` without warning | Open |
+| Presets with consecutive seeds | `Step3Simulation.vue`, presets `1,2,3` and `1..5` | See section 3 | Open |
+| Strategies discard the resolved chromosome | `batch.py`, `nsga2.py`, `nsga3.py` and `random_search.py`. Only the USL fixed it for itself. In the database, 30 single-firmware experiments have 3,490 of 7,606 individuals (46%) with a MAC gene different from the firmware executed | Anyone analysing the MAC gene in those experiments reads a protocol that did not run. The metrics are not affected | Fixed: the MAC gene is pinned to the firmware that runs (`e7b0c36`) |
 
 ## 12. Decisions
 
