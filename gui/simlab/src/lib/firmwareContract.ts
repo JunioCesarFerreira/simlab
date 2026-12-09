@@ -410,11 +410,18 @@ export function preferredFirmware(
 }
 
 /**
- * The objectives that survive a change of conversion, and those dropped.
+ * The objectives after a change of conversion, and the metrics dropped.
  *
  * An objective the new conversion does not produce would be NaN in every
- * run. When none survives, the defaults the conversion can give take their
- * place, and failing those, one empty objective for the operator to fill.
+ * run, so its metric is cleared, in place: the operator picks the one that
+ * takes its position. The order is kept because the optimiser reads the
+ * objectives as axes, and NSGA-III's reference points, niching and tie
+ * draws follow that order: [latency, energy, throughput] and
+ * [latency, throughput, energy] are different runs.
+ *
+ * When no objective survives, the defaults take their place under the same
+ * rule, if the conversion gives any of them; failing that, one empty
+ * objective for the operator to fill.
  */
 export function objectivesFor(
   objectives: ObjectiveItem[],
@@ -422,9 +429,13 @@ export function objectivesFor(
   defaults: ObjectiveItem[],
 ): { objectives: ObjectiveItem[]; dropped: string[] } {
   const names = new Set(conversion.metrics.map((m) => m.name));
-  const kept = objectives.filter((o) => !o.metric_name || names.has(o.metric_name));
-  const dropped = objectives.filter((o) => o.metric_name && !names.has(o.metric_name)).map((o) => o.metric_name);
-  let next = kept.length ? kept : defaults.filter((o) => names.has(o.metric_name)).map((o) => ({ ...o }));
+  const given = (o: ObjectiveItem) => !!o.metric_name && names.has(o.metric_name);
+  const cleared = (list: ObjectiveItem[]) =>
+    list.map((o) => (o.metric_name && !given(o) ? { ...o, metric_name: "" } : { ...o }));
+  const dropped = objectives.filter((o) => o.metric_name && !given(o)).map((o) => o.metric_name);
+  let next = objectives.some(given) ? cleared(objectives)
+    : defaults.some(given) ? cleared(defaults)
+    : [];
   if (!next.length) next = [{ ...(defaults[0] ?? { goal: "min" }), metric_name: "" } as ObjectiveItem];
   return { objectives: next, dropped };
 }

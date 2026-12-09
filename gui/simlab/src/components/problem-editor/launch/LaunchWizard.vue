@@ -56,8 +56,11 @@
           />
           <template v-else-if="currentStep === 5">
             <p v-if="droppedObjectives.length" class="notice">
-              Removed {{ droppedObjectives.join(', ') }}: the chosen firmware does not give
-              {{ droppedObjectives.length === 1 ? 'it' : 'them' }}.
+              The chosen firmware does not give {{ droppedObjectives.join(', ') }}.
+              <template v-if="form.objectives.some(o => !o.metric_name)">
+                Choose the metric that takes each empty objective's place, or remove it:
+                the objectives' order is the optimiser's order.
+              </template>
             </p>
             <Step5Objectives
               v-model="form.objectives"
@@ -268,10 +271,10 @@ const conversionIssues = computed(() => leadManifest.value
 const metricNames = computed(() => form.dataConversion.metrics.map(m => m.name).filter(Boolean))
 const droppedObjectives = ref<string[]>([])
 
-// A firmware that declares other metrics replaces the conversion, and the
-// objectives it cannot give are dropped (the defaults it can give take their
-// place when none is left). Choosing another firmware of the same
-// declaration keeps what was edited.
+// A firmware that declares other metrics replaces the conversion, and an
+// objective it cannot give loses its metric but keeps its position, for the
+// operator to fill (the defaults it can give take over when none is left).
+// Choosing another firmware of the same declaration keeps what was edited.
 watch(
   () => leadManifest.value
     ? JSON.stringify([leadManifest.value.contract, leadManifest.value.roles, leadManifest.value.metrics])

@@ -204,8 +204,10 @@
           The metrics are those the firmware's manifest declares.
         </small>
         <small v-if="droppedObjectives.length" class="hint hint--warn">
-          Removed {{ droppedObjectives.join(", ") }}: this firmware does not give
-          {{ droppedObjectives.length === 1 ? "it" : "them" }}.
+          This firmware does not give {{ droppedObjectives.join(", ") }}.
+          <template v-if="objectives.some((o) => !o.metric_name)">
+            Choose the metric that takes each empty objective's place, or remove it.
+          </template>
         </small>
       </fieldset>
 
@@ -509,7 +511,8 @@ watch(protocol, (next) => {
   firmware.value = preferredFirmware(repositories.value, next)?.id ?? "";
 });
 
-// A firmware that declares other metrics drops the objectives it cannot give.
+// A firmware that declares other metrics clears, in place, the objectives it
+// cannot give.
 watch(conversion, (next) => {
   if (!next) return;
   const kept = objectivesFor(objectives.value, next, defaultObjectives());

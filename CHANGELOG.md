@@ -36,7 +36,10 @@ different quantities, under the same column names, on one Pareto front.
   again before a run starts (not on a resume).
 - **Launch wizard**: data conversion is step 4 and objectives step 5; the
   conversion starts from the manifest, with columns chosen among the printed
-  ones, and objectives are chosen among its metrics.
+  ones, and objectives are chosen among its metrics. An objective the chosen
+  firmware does not give (`power_mw` on v1) is cleared in place, not removed:
+  its replacement keeps the position, because the objectives' order is the
+  optimiser's order.
 - The node, time and hops columns come from the conversion (`hops_col` is new):
   the CSV converter and the DODAG analysis no longer assume `node`,
   `root_time_now` and `hops`.

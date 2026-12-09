@@ -117,15 +117,38 @@ describe("objectives when the firmware changes", () => {
   ];
   const v1 = manifestConversion(manifestOf("rpl-udp-csma"));
 
-  it("keeps those the new conversion gives and names the others", () => {
+  it("clears, in place, those the new conversion does not give, and names them", () => {
     const { objectives, dropped } = objectivesFor(DEFAULTS, v1, DEFAULTS);
-    expect(objectives.map((o) => o.metric_name)).toEqual(["latency", "throughput"]);
+    expect(objectives.map((o) => o.metric_name)).toEqual(["latency", "", "throughput"]);
     expect(dropped).toEqual(["power_mw"]);
   });
 
-  it("falls back to the defaults it gives when none is left", () => {
-    const { objectives } = objectivesFor([{ metric_name: "power_mw", goal: "min" }], v1, DEFAULTS);
-    expect(objectives.map((o) => o.metric_name)).toEqual(["latency", "throughput"]);
+  it("keeps the cleared objective's goal and aggregator, and the order", () => {
+    // The order is the optimiser's order: the operator's replacement for
+    // power_mw lands second, as energy did in the experiments run on v1
+    // before the manifests ([latency, energy, throughput]).
+    const { objectives } = objectivesFor(DEFAULTS, v1, DEFAULTS);
+    expect(objectives[1]).toEqual({ metric_name: "", goal: "min", aggregator: "mean" });
+    expect(objectives[2]).toEqual(DEFAULTS[2]);
+  });
+
+  it("does not change the objectives it is given", () => {
+    const mine = DEFAULTS.map((o) => ({ ...o }));
+    objectivesFor(mine, v1, DEFAULTS);
+    expect(mine).toEqual(DEFAULTS);
+  });
+
+  it("keeps an objective left empty by the operator", () => {
+    const { objectives, dropped } = objectivesFor(
+      [{ metric_name: "", goal: "max" }, { metric_name: "latency", goal: "min" }], v1, DEFAULTS);
+    expect(objectives.map((o) => o.metric_name)).toEqual(["", "latency"]);
+    expect(dropped).toEqual([]);
+  });
+
+  it("falls back to the defaults, under the same rule, when none is left", () => {
+    const { objectives, dropped } = objectivesFor([{ metric_name: "power_mw", goal: "min" }], v1, DEFAULTS);
+    expect(objectives.map((o) => o.metric_name)).toEqual(["latency", "", "throughput"]);
+    expect(dropped).toEqual(["power_mw"]);
   });
 
   it("leaves one empty objective when not even a default is given", () => {
