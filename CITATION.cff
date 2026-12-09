@@ -13,7 +13,8 @@ authors:
   - family-names: Ferreira
     given-names: Junio Cesar
 license: MIT
-version: v1.1.0
+version: v1.2.0
+date-released: 2026-12-09
 repository-code: "https://github.com/JunioCesarFerreira/simlab"
 url: "https://github.com/JunioCesarFerreira/simlab"
 keywords:

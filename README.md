@@ -538,7 +538,10 @@ architectural limits are under [Limitations](#limitations).
 
 ## Releases
 
-`main` is ahead of the last release. See the *Unreleased* sections of the [changelog](CHANGELOG.md).
+The [changelog](CHANGELOG.md) details what changed in each release.
+
+* [`v1.2.0`](https://github.com/JunioCesarFerreira/simlab/releases/tag/v1.2.0) (*2026-12-09*):
+  Turns the first optimization loop into a **distributed and reproducible experimentation environment**. Problem **P4** runs, and P2 and P3 enforce their constraints; **firmware v2** and a per-firmware **metrics manifest** bind each objective to what the firmware measures; simulations are balanced across **Cooja containers on several hosts**, managed from the Infrastructure page. It adds **seed studies**, a **scalability benchmark (USL)**, synthetic benchmark instances, IGD/IGD+ and runtime telemetry, and makes resume, cancellation and recovery consistent. Several fixes change which solutions are feasible and how they are measured, so results from v1.1.0 should not be compared directly with these. Firmware registered earlier needs a [manifest](docs/markdown/FIRMWARE_MANIFEST.md) before it can be chosen.
 
 * [`v1.1.0`](https://github.com/JunioCesarFerreira/simlab/releases/tag/v1.1.0) (*2026-02-13*):
   Introduces the first consolidated layer of **problem adapters and abstraction interfaces** for multiple Wireless Sensor Network (WSN) optimization formulations. At this stage, problems **P1, P2, and P3** are fully integrated into the experimental pipeline and can be instantiated, evaluated, and benchmarked through the **NSGA-III optimization loop**. This release enables the generation of the first reproducible and analytically viable multi-objective results within the SimLab environment.

@@ -542,7 +542,10 @@ conhecido no momento; os limites de arquitetura estão em
 
 ## Releases
 
-A `main` está à frente da última release. Veja as seções *Unreleased* do [changelog](CHANGELOG.md).
+O [changelog](CHANGELOG.md) detalha o que mudou em cada release.
+
+* [`v1.2.0`](https://github.com/JunioCesarFerreira/simlab/releases/tag/v1.2.0) (*2026-12-09*):
+  Transforma o primeiro laço de otimização em um **ambiente de experimentação distribuído e reprodutível**. O problema **P4** executa, e P2 e P3 impõem suas restrições; o **firmware v2** e um **manifesto de métricas** por firmware vinculam cada objetivo ao que o firmware mede; as simulações são balanceadas entre **contêineres Cooja em vários hosts**, gerenciados pela página de Infraestrutura. Acrescenta **estudos de sementes**, um **benchmark de escalabilidade (USL)**, instâncias sintéticas de benchmark, IGD/IGD+ e telemetria de execução, e torna consistentes a retomada, o cancelamento e a recuperação. Várias correções mudam quais soluções são viáveis e como são medidas, portanto resultados da v1.1.0 não devem ser comparados diretamente com os atuais. Firmwares registrados anteriormente precisam de um [manifesto](docs/markdown/FIRMWARE_MANIFEST.md) para poderem ser escolhidos.
 
 * [`v1.1.0`](https://github.com/JunioCesarFerreira/simlab/releases/tag/v1.1.0) (*2026-02-13*):
   Introduz a primeira camada consolidada de **adaptadores de problema e interfaces de abstração** para múltiplas formulações de otimização de Redes de Sensores Sem Fio (RSSF). Neste estágio, os problemas **P1, P2 e P3** estão integrados ao pipeline experimental e podem ser instanciados, avaliados e comparados pelo **laço de otimização NSGA-III**. Esta release viabiliza os primeiros resultados multiobjetivo reprodutíveis e analiticamente viáveis no ambiente SimLab.

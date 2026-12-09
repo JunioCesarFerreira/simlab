@@ -3,9 +3,11 @@
 All notable changes to this project will be documented in this file.  
 This project follows [Semantic Versioning](https://semver.org/).
 
+The sections marked **v1.2.0** make up that release (2026-12-09).
+
 ---
 
-## [Unreleased] — Objectives bound to what the firmware measures
+## [v1.2.0] — Objectives bound to what the firmware measures
 
 An objective is a metric of the data conversion, and a metric reads a column the
 firmware prints. Any missing link used to become NaN in every run, found only
@@ -53,7 +55,7 @@ different quantities, under the same column names, on one Pareto front.
 
 ---
 
-## [Unreleased] — Measuring how many seeds an instance needs
+## [v1.2.0] — Measuring how many seeds an instance needs
 
 The number of seeds of an experiment was a guess. Measured on P1 with 156
 individuals and 43 seeds, it is two different questions: reporting the latency
@@ -89,7 +91,7 @@ reliability of the ranking is 0.70 to 0.83.
 
 ---
 
-## [Unreleased] — A result is its own attempt's, and a status is the services'
+## [v1.2.0] — A result is its own attempt's, and a status is the services'
 
 ### Changed
 
@@ -218,7 +220,7 @@ reliability of the ranking is 0.70 to 0.83.
 
 ---
 
-## [Unreleased] — A wait on an unreachable host says so
+## [v1.2.0] — A wait on an unreachable host says so
 
 ### Changed
 
@@ -239,7 +241,7 @@ reliability of the ranking is 0.70 to 0.83.
 
 ---
 
-## [Unreleased] — The documentation says what the code does
+## [v1.2.0] — The documentation says what the code does
 
 ### Fixed
 
@@ -261,7 +263,7 @@ reliability of the ranking is 0.70 to 0.83.
 
 ---
 
-## [Unreleased] — The request examples run
+## [v1.2.0] — The request examples run
 
 ### Fixed
 
@@ -271,7 +273,7 @@ reliability of the ranking is 0.70 to 0.83.
 
 ---
 
-## [Unreleased] — The offline indicators equal the GUI's
+## [v1.2.0] — The offline indicators equal the GUI's
 
 ### Fixed
 
@@ -294,7 +296,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — Host tools work from where they are run
+## [v1.2.0] — Host tools work from where they are run
 
 ### Fixed
 
@@ -310,7 +312,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — A strategy that cannot start says why
+## [v1.2.0] — A strategy that cannot start says why
 
 ### Fixed
 
@@ -321,7 +323,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — The API serves topologies and guards its writes
+## [v1.2.0] — The API serves topologies and guards its writes
 
 ### Fixed
 
@@ -342,7 +344,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — Telemetry retries, and averages only numbers
+## [v1.2.0] — Telemetry retries, and averages only numbers
 
 ### Fixed
 
@@ -356,7 +358,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — A run that delivered nothing is a result
+## [v1.2.0] — A run that delivered nothing is a result
 
 ### Fixed
 
@@ -373,7 +375,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — P3 repairs the degree
+## [v1.2.0] — P3 repairs the degree
 
 ### Fixed
 
@@ -386,7 +388,7 @@ reordered subset.
 
 ---
 
-## [Unreleased] — Mobile motes move as their paths say
+## [v1.2.0] — Mobile motes move as their paths say
 
 ### Fixed
 
@@ -407,7 +409,7 @@ first pass of every mobile mote in their positions files is unchanged.
 
 ---
 
-## [Unreleased] — The GUI launches P4 and labels what it shows
+## [v1.2.0] — The GUI launches P4 and labels what it shows
 
 ### Fixed
 
@@ -428,7 +430,7 @@ first pass of every mobile mote in their positions files is unchanged.
 
 ---
 
-## [Unreleased] — P4 runs
+## [v1.2.0] — P4 runs
 
 ### Fixed
 
@@ -454,7 +456,7 @@ first pass of every mobile mote in their positions files is unchanged.
 
 ---
 
-## [Unreleased] — Table 3 measures what separates the methods
+## [v1.2.0] — Table 3 measures what separates the methods
 
 ### Changed
 
@@ -469,7 +471,7 @@ first pass of every mobile mote in their positions files is unchanged.
 
 ---
 
-## [Unreleased] — P3 enforces its constraints
+## [v1.2.0] — P3 enforces its constraints
 
 ### Fixed
 
@@ -491,7 +493,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — Table 3 compares the three NSGA-III alike
+## [v1.2.0] — Table 3 compares the three NSGA-III alike
 
 ### Fixed
 
@@ -513,7 +515,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — The baseline runs one simulation per container
+## [v1.2.0] — The baseline runs one simulation per container
 
 ### Fixed
 
@@ -535,7 +537,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — A batch can be created through the API
+## [v1.2.0] — A batch can be created through the API
 
 ### Fixed
 
@@ -558,7 +560,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — An empty algorithm block runs on the defaults
+## [v1.2.0] — An empty algorithm block runs on the defaults
 
 ### Fixed
 
@@ -568,7 +570,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — Cancelled stays cancelled
+## [v1.2.0] — Cancelled stays cancelled
 
 ### Fixed
 
@@ -583,7 +585,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — The mo-engine releases what finished experiments held
+## [v1.2.0] — The mo-engine releases what finished experiments held
 
 ### Fixed
 
@@ -599,7 +601,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — An engine killed at any write resumes the same run
+## [v1.2.0] — An engine killed at any write resumes the same run
 
 ### Fixed
 
@@ -614,7 +616,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — A resume keeps the evidence behind every vector
+## [v1.2.0] — A resume keeps the evidence behind every vector
 
 ### Fixed
 
@@ -631,7 +633,7 @@ experiments, and every item of their fronts, are feasible under the new rule.
 
 ---
 
-## [Unreleased] — Placement compares like with like, and a benchmark runs at N
+## [v1.2.0] — Placement compares like with like, and a benchmark runs at N
 
 ### Fixed
 
@@ -657,7 +659,7 @@ so each worker is sampled once per workload after the deploy.
 
 ---
 
-## [Unreleased] — One strategy per experiment when the engine starts
+## [v1.2.0] — One strategy per experiment when the engine starts
 
 ### Fixed
 
@@ -674,7 +676,7 @@ so each worker is sampled once per workload after the deploy.
 
 ---
 
-## [Unreleased] — Random search resumes the run it was running
+## [v1.2.0] — Random search resumes the run it was running
 
 ### Fixed
 
@@ -695,7 +697,7 @@ so each worker is sampled once per workload after the deploy.
 
 ---
 
-## [Unreleased] — Problem 2 counts the sink as coverage
+## [v1.2.0] — Problem 2 counts the sink as coverage
 
 ### Fixed
 
@@ -717,7 +719,7 @@ so each worker is sampled once per workload after the deploy.
 
 ---
 
-## [Unreleased] — Firmware v2 runs several times faster in Cooja, same output
+## [v1.2.0] — Firmware v2 runs several times faster in Cooja, same output
 
 ### Changed
 
@@ -751,7 +753,7 @@ so each worker is sampled once per workload after the deploy.
 
 ---
 
-## [Unreleased] — Validity guards: NaN, infeasible fronts, the MAC gene, penalty filtering
+## [v1.2.0] — Validity guards: NaN, infeasible fronts, the MAC gene, penalty filtering
 
 Found in the repository review of 2026-11-18. None of them affected the stored
 results of the papers (no finished simulation has a non-finite metric), but each
@@ -794,7 +796,7 @@ one could silently change a future result.
 
 ---
 
-## [Unreleased] — Workers held for a simulation that was deleted
+## [v1.2.0] — Workers held for a simulation that was deleted
 
 ### Fixed
 
@@ -812,7 +814,7 @@ one could silently change a future result.
 
 ---
 
-## [Unreleased] — Firmware v2 and how each metric is obtained
+## [v1.2.0] — Firmware v2 and how each metric is obtained
 
 An audit of the firmware every experiment had run so far (`rpl-udp-csma`, 97.5%
 of the 29,630 simulations in the reference database, and `rpl-udp-tsch`) found
@@ -943,7 +945,7 @@ digests and three papers cite its results. The fixes are a new firmware version.
 
 ---
 
-## [Unreleased] — Choosing the seed aggregator per objective
+## [v1.2.0] — Choosing the seed aggregator per objective
 
 The engine has long accepted `parameters.simulation.aggregator` (Ψa) — how the
 seeds of one individual become a single objective value — but one function
@@ -987,7 +989,7 @@ throughput.
 
 ---
 
-## [Unreleased] — Using a mixed pool efficiently
+## [v1.2.0] — Using a mixed pool efficiently
 
 Measured on the deployment: in the last NSGA-III run with eight VMs of one
 machine and a desktop added to the local host, the pool took **121 min against
@@ -1028,7 +1030,7 @@ they finished.
 
 ---
 
-## [Unreleased] — Reaching hosts reliably
+## [v1.2.0] — Reaching hosts reliably
 
 Prompted by a deployment where SSH to every VM worked from a terminal and the
 master-node saw none of them. The master-node container had kept the DNS
@@ -1088,7 +1090,7 @@ failed, and every remote host was counted as failing and taken offline.
 
 ---
 
-## [Unreleased] — Infrastructure topology page
+## [v1.2.0] — Infrastructure topology page
 
 A **Topology** page draws the pool as a graph — master-node, hosts, Cooja
 workers — coloured by status and refreshed every 3 s, so a run can be watched
@@ -1125,7 +1127,7 @@ are rendered as HTML by ECharts, so they are escaped.
 
 ---
 
-## [Unreleased] — Scalability benchmark (USL)
+## [v1.2.0] — Scalability benchmark (USL)
 
 A new **Scalability** page measures how the simulation infrastructure scales,
 by running one simulation at increasing concurrency and fitting the
@@ -1183,7 +1185,7 @@ to the time each wave takes.
 
 ---
 
-## [Unreleased] — Distributed Cooja resources
+## [v1.2.0] — Distributed Cooja resources
 
 Simulations can now run on Cooja containers hosted on other machines, with the
 master-node balancing work across hosts. Everything below is behind the same
@@ -1495,7 +1497,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — Firmware traceability per experiment
+## [v1.2.0] — Firmware traceability per experiment
 
 ### Added
 
@@ -1547,7 +1549,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — NSGA metrics: review corrections
+## [v1.2.0] — NSGA metrics: review corrections
 
 ### Fixed
 
@@ -1575,7 +1577,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — NSGA metrics: endpoint robustness and launch defaults
+## [v1.2.0] — NSGA metrics: endpoint robustness and launch defaults
 
 ### Fixed
 
@@ -1635,7 +1637,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — NSGA metrics: exact generational distance
+## [v1.2.0] — NSGA metrics: exact generational distance
 
 ### Fixed
 
@@ -1697,7 +1699,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — NSGA metrics: determinism and resume
+## [v1.2.0] — NSGA metrics: determinism and resume
 
 ### Fixed
 
@@ -1751,7 +1753,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — NSGA metrics: genetic operators
+## [v1.2.0] — NSGA metrics: genetic operators
 
 ### Fixed
 
@@ -1813,7 +1815,7 @@ containers seeded as before.
 
 ---
 
-## [Unreleased] — NSGA metrics: the measured population
+## [v1.2.0] — NSGA metrics: the measured population
 
 Corrections derived from the [NSGA metrics audit](experiments/nsga-metrics-audit/README.md).
 
@@ -1872,7 +1874,7 @@ Corrections derived from the [NSGA metrics audit](experiments/nsga-metrics-audit
 
 ---
 
-## [Unreleased] — Coverage level α as an explicit problem parameter
+## [v1.2.0] — Coverage level α as an explicit problem parameter
 
 ### Added
 
@@ -1909,7 +1911,7 @@ Corrections derived from the [NSGA metrics audit](experiments/nsga-metrics-audit
 
 ---
 
-## [Unreleased] — Inverted Generational Distance (IGD / IGD+)
+## [v1.2.0] — Inverted Generational Distance (IGD / IGD+)
 
 ### Added
 
@@ -1957,7 +1959,7 @@ Corrections derived from the [NSGA metrics audit](experiments/nsga-metrics-audit
 
 ---
 
-## [Unreleased] — Runtime (computational) telemetry per experiment
+## [v1.2.0] — Runtime (computational) telemetry per experiment
 
 ### Added — runtime metrics collection, persistence and visualization
 
@@ -1991,7 +1993,7 @@ Corrections derived from the [NSGA metrics audit](experiments/nsga-metrics-audit
 
 ---
 
-## [Unreleased] — Phase 1 of the implementation plan
+## [v1.2.0] — Phase 1 of the implementation plan
 
 ### Added — synthetic benchmark instances (GUI + per-experiment config)
 
